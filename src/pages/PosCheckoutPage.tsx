@@ -1787,6 +1787,30 @@ export function PosCheckoutPage() {
           }}
         />
       )}
+
+      {/* Mobile Sticky Cart Bar for Phone & Tablet */}
+      {cartItems.length > 0 && !basketOpen && (
+        <div className="fixed bottom-4 left-4 right-4 z-40 lg:hidden flex items-center justify-between gap-3 bg-[#0B1220] text-white px-4 py-3 rounded-xl shadow-2xl border border-slate-700">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ShoppingBag className="w-5 h-5 text-emerald-400 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-300">
+                {cartTotals.units} item(s) in basket
+              </p>
+              <p className="text-sm font-mono font-bold text-white tabular-nums">
+                {formatCurrency(netPayable)}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={toggleBasketOpen}
+            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow whitespace-nowrap shrink-0 transition-colors"
+          >
+            Open Basket &amp; Checkout →
+          </button>
+        </div>
+      )}
     </AppShell>
   );
 }

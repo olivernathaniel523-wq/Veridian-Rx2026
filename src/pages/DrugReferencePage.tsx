@@ -24,6 +24,7 @@ import { PHARMA_MANUFACTURERS, type DrugReferenceItem } from '../lib/drugReferen
 import { compareOwnerVsMemoSrp, getPhMemoSrp } from '../lib/phMemoSrp';
 import {
   createMedication,
+  deleteMedication,
   getUnstockedReferences,
   stockCatalogFromReferences,
   type MedicationInput,
@@ -1126,26 +1127,39 @@ export function DrugReferencePage() {
 
                       <td className="py-3.5 px-4">
                         <div className="flex items-center justify-end gap-1.5">
-                          {medications.some(
-                            (m) =>
-                              m.ndcCode.trim().toLowerCase() === item.skuCode.trim().toLowerCase() ||
-                              m.name.trim().toLowerCase() === item.brandName.trim().toLowerCase()
-                          ) ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md whitespace-nowrap">
-                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                              <span>Stocked in POS</span>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setPrefillBatchItem(item)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md whitespace-nowrap"
-                              title="Input to put on Seller Part / Inventory"
-                            >
-                              <Plus className="w-3.5 h-3.5 shrink-0" />
-                              <span>Input to Put</span>
-                            </button>
-                          )}
+                          {(() => {
+                            const stockedMed = medications.find(
+                              (m) =>
+                                m.ndcCode.trim().toLowerCase() === item.skuCode.trim().toLowerCase() ||
+                                m.name.trim().toLowerCase() === item.brandName.trim().toLowerCase()
+                            );
+                            return stockedMed ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void deleteMedication(stockedMed.id).then(() =>
+                                    notify(`Removed "${item.brandName}" from Seller POS (Turned off).`)
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-red-50 hover:text-red-700 hover:border-red-200 border border-emerald-200 rounded-md whitespace-nowrap transition-colors group"
+                                title="Click to remove from Seller POS (Turn Off)"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 group-hover:hidden" />
+                                <span className="group-hover:hidden">Stocked in POS</span>
+                                <span className="hidden group-hover:inline">Remove from POS</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setPrefillBatchItem(item)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md whitespace-nowrap"
+                                title="Input to put on Seller Part / Inventory"
+                              >
+                                <Plus className="w-3.5 h-3.5 shrink-0" />
+                                <span>Input to Put</span>
+                              </button>
+                            );
+                          })()}
 
                           <button
                             type="button"
