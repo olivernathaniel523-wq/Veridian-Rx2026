@@ -10,6 +10,8 @@ import {
   FileCheck2,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   QrCode,
   Receipt,
   Settings,
@@ -50,7 +52,26 @@ export function AppShell({
   const { alertMeds, alertSummaryText } = useInventory();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [showAlertsDrawer, setShowAlertsDrawer] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('vrx_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const location = useLocation();
+
+  function toggleSidebarCollapsed() {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('vrx_sidebar_collapsed', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }
 
   const adminMode = isAdmin && effectiveRole === 'admin';
   const displayName =
@@ -124,6 +145,15 @@ export function AppShell({
               <Settings className="w-4 h-4" />
             </Link>
           )}
+          <button
+            type="button"
+            onClick={toggleSidebarCollapsed}
+            title="Close sidebar & maximize area"
+            aria-label="Close sidebar"
+            className="hidden lg:inline-flex p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md transition-colors"
+          >
+            <PanelLeftClose className="w-4 h-4" />
+          </button>
           <button
             type="button"
             onClick={() => setMobileNavOpen(false)}
@@ -263,9 +293,11 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
-      <aside className="hidden lg:block w-60 xl:w-64 shrink-0 sticky top-0 h-screen">
-        {sidebarContent}
-      </aside>
+      {!sidebarCollapsed && (
+        <aside className="hidden lg:block w-60 xl:w-64 shrink-0 sticky top-0 h-screen">
+          {sidebarContent}
+        </aside>
+      )}
 
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
@@ -289,6 +321,33 @@ export function AppShell({
               aria-label="Open navigation"
             >
               <Menu className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              title={
+                sidebarCollapsed
+                  ? 'Open navigation sidebar'
+                  : 'Close sidebar to maximize workspace area'
+              }
+              aria-label={sidebarCollapsed ? 'Open navigation sidebar' : 'Close navigation sidebar'}
+              className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 -ml-2 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                sidebarCollapsed
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+              }`}
+            >
+              {sidebarCollapsed ? (
+                <>
+                  <PanelLeftOpen className="w-4 h-4 shrink-0" />
+                  <span>Open Sidebar</span>
+                </>
+              ) : (
+                <>
+                  <PanelLeftClose className="w-4 h-4 shrink-0" />
+                  <span>Maximize</span>
+                </>
+              )}
             </button>
             <p className="text-sm font-medium text-slate-600 truncate">
               {breadcrumb}
@@ -326,7 +385,11 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 px-4 sm:px-8 py-6 max-w-[1440px] w-full mx-auto">
+        <main
+          className={`flex-1 px-4 sm:px-8 py-6 w-full mx-auto ${
+            sidebarCollapsed ? 'max-w-none' : 'max-w-[1440px]'
+          }`}
+        >
           {!hideAlertBanner && alertMeds.length > 0 && (
             <div className="mb-5 rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 text-xs sm:text-sm text-red-800 min-w-0">

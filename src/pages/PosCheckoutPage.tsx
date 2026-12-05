@@ -13,6 +13,10 @@ import {
   Calculator,
   CheckCircle2,
   FileCheck2,
+  LayoutGrid,
+  List,
+  Maximize2,
+  Minimize2,
   Minus,
   PackagePlus,
   Plus,
@@ -56,6 +60,7 @@ import {
   formatCurrency,
   formatPoints,
   getDaysUntilExpiry,
+  getProductUnitLabel,
   isExpired,
   MEDICATION_CATEGORIES,
   PAYMENT_METHODS,
@@ -82,7 +87,34 @@ export function PosCheckoutPage() {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [clsFilter, setClsFilter] = useState('All');
+  const [catalogLayout, setCatalogLayout] = useState<'list' | 'grid'>(() => {
+    try {
+      return localStorage.getItem('vrx_pos_catalog_layout') === 'grid' ? 'grid' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  const [wideCatalog, setWideCatalog] = useState(false);
+  const [basketOpen, setBasketOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('vrx_pos_basket_open') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [cart, setCart] = useState<Record<string, CartLine>>({});
+
+  function toggleBasketOpen() {
+    setBasketOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('vrx_pos_basket_open', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }
   const [customerRef, setCustomerRef] = useState('Walk-in Customer');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
   const [mySalesCount, setMySalesCount] = useState(0);
@@ -206,6 +238,76 @@ export function PosCheckoutPage() {
     [medications, references]
   );
 
+  const refPackagingLookup = useMemo(() => {
+    const bySku = new Map<
+      string,
+      { pcsPerBanig: number; banigPerBox: number; pcsPerBox: number }
+    >();
+    const byName = new Map<
+      string,
+      { pcsPerBanig: number; banigPerBox: number; pcsPerBox: number }
+    >();
+    for (const r of references) {
+      const pcsPerBanig = Math.max(1, r.pcsPerBanig || 1);
+      const banigPerBox = Math.max(1, r.banigPerBox || 1);
+      const info = {
+        pcsPerBanig,
+        banigPerBox,
+        pcsPerBox: pcsPerBanig * banigPerBox,
+      };
+      if (r.skuCode) bySku.set(r.skuCode.trim().toLowerCase(), info);
+      if (r.brandName) byName.set(r.brandName.trim().toLowerCase(), info);
+    }
+    return { bySku, byName };
+  }, [references]);
+
+  function getMedPackaging(med: Medication) {
+    const skuKey = med.ndcCode?.trim().toLowerCase();
+    const nameKey = med.name?.trim().toLowerCase();
+    return (
+      (skuKey ? refPackagingLookup.bySku.get(skuKey) : undefined) ??
+      (nameKey ? refPackagingLookup.byName.get(nameKey) : undefined) ?? {
+        pcsPerBanig: 1,
+        banigPerBox: 1,
+        pcsPerBox: 1,
+      }
+    );
+  }
+
+  function formatPackSummary(
+    qty: number,
+    pcsPerBanig: number,
+    pcsPerBox: number,
+    unitPlural: string
+  ): string | null {
+    if (qty <= 0 || (pcsPerBanig <= 1 && pcsPerBox <= 1)) return null;
+    let rem = qty;
+    const parts: string[] = [];
+    if (pcsPerBox > 1 && rem >= pcsPerBox) {
+      const boxes = Math.floor(rem / pcsPerBox);
+      rem %= pcsPerBox;
+      parts.push(`${boxes} ${boxes === 1 ? 'box' : 'boxes'}`);
+    }
+    if (pcsPerBanig > 1 && rem >= pcsPerBanig) {
+      const banigs = Math.floor(rem / pcsPerBanig);
+      rem %= pcsPerBanig;
+      parts.push(`${banigs} banig`);
+    }
+    if (rem > 0) {
+      parts.push(`${rem} ${unitPlural}`);
+    }
+    return parts.join(' + ');
+  }
+
+  function handleChangeCatalogLayout(next: 'list' | 'grid') {
+    setCatalogLayout(next);
+    try {
+      localStorage.setItem('vrx_pos_catalog_layout', next);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase();
     return medications.filter((m) => {
@@ -285,13 +387,16 @@ export function PosCheckoutPage() {
       .slice(0, 6);
   }, [loyaltyCards, memberSearch]);
 
-  function addToCart(med: Medication) {
+  function addToCart(med: Medication, addQty = 1) {
     setErrorMsg(null);
     setLastCheckout(null);
     if (med.quantity <= 0 || isExpired(med.expiryDate)) return;
+    const increment = Math.max(1, Math.floor(addQty));
     setCart((prev) => {
       const existing = prev[med.id];
-      const nextQty = existing ? Math.min(med.quantity, existing.qty + 1) : 1;
+      const currentQty = existing ? existing.qty : 0;
+      const nextQty = Math.min(med.quantity, currentQty + increment);
+      if (nextQty <= 0) return prev;
       return {
         ...prev,
         [med.id]: { medication: med, qty: nextQty },
@@ -379,8 +484,45 @@ export function PosCheckoutPage() {
     }
   }
 
+  const topBasketButton = (
+    <button
+      type="button"
+      onClick={toggleBasketOpen}
+      title={basketOpen ? 'Close Counter Basket' : 'Open Counter Basket'}
+      aria-label={basketOpen ? 'Close Counter Basket' : 'Open Counter Basket'}
+      className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+        basketOpen
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+          : 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
+      }`}
+    >
+      <ShoppingBag className="w-4 h-4 shrink-0" />
+      <span className="hidden sm:inline">
+        {basketOpen ? 'Basket' : 'Open Basket'}
+      </span>
+      <span
+        className={`px-1.5 py-0.5 rounded text-[11px] font-mono tabular-nums font-semibold ${
+          basketOpen
+            ? 'bg-emerald-700 text-white'
+            : 'bg-white text-emerald-800'
+        }`}
+      >
+        {cartTotals.units}
+      </span>
+      {cartTotals.units > 0 && (
+        <span
+          className={`hidden md:inline font-mono tabular-nums text-[11px] ${
+            basketOpen ? 'text-emerald-900' : 'text-emerald-100'
+          }`}
+        >
+          {formatCurrency(netPayable)}
+        </span>
+      )}
+    </button>
+  );
+
   return (
-    <AppShell breadcrumb="Seller Panel / POS Checkout">
+    <AppShell breadcrumb="Seller Panel / POS Checkout" primaryAction={topBasketButton}>
       <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
@@ -472,7 +614,15 @@ export function PosCheckoutPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Catalog Browser */}
-        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <section
+          className={`${
+            !basketOpen
+              ? 'lg:col-span-12'
+              : wideCatalog
+                ? 'lg:col-span-8'
+                : 'lg:col-span-7'
+          } bg-white border border-slate-200 rounded-xl overflow-hidden transition-all`}
+        >
           <div className="p-4 border-b border-slate-200 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="relative flex-1 min-w-[200px]">
@@ -525,21 +675,81 @@ export function PosCheckoutPage() {
                 </select>
               </div>
 
-              {adminMode && unstockedRefsCount > 0 && (
-                <button
-                  type="button"
-                  disabled={stockingCatalog}
-                  onClick={() => void handleStockPosCatalog()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+              <div className="flex flex-wrap items-center gap-2">
+                {adminMode && unstockedRefsCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={stockingCatalog}
+                    onClick={() => void handleStockPosCatalog()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                  >
+                    <PackagePlus className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span>
+                      {stockingCatalog
+                        ? 'Stocking...'
+                        : `Stock +${unstockedRefsCount} Items`}
+                    </span>
+                  </button>
+                )}
+
+                <div
+                  className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg"
+                  role="group"
+                  aria-label="Catalog layout view"
                 >
-                  <PackagePlus className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                  <span>
-                    {stockingCatalog
-                      ? 'Stocking...'
-                      : `Stock +${unstockedRefsCount} Items`}
-                  </span>
-                </button>
-              )}
+                  <button
+                    type="button"
+                    onClick={() => handleChangeCatalogLayout('list')}
+                    title="List row layout"
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      catalogLayout === 'list'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <List className="w-3.5 h-3.5" />
+                    <span>List</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleChangeCatalogLayout('grid')}
+                    title="Box card grid layout"
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      catalogLayout === 'grid'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>Boxes</span>
+                  </button>
+                </div>
+
+                {basketOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setWideCatalog((w) => !w)}
+                    title={wideCatalog ? 'Reset catalog width' : 'Widen catalog panel'}
+                    className={`hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                      wideCatalog
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                        : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                    }`}
+                  >
+                    {wideCatalog ? (
+                      <>
+                        <Minimize2 className="w-3.5 h-3.5" />
+                        <span>Compact</span>
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="w-3.5 h-3.5" />
+                        <span>Widen</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -572,29 +782,216 @@ export function PosCheckoutPage() {
                 </button>
               )}
             </div>
-          ) : (
-            <div className="divide-y divide-slate-200 max-h-[640px] overflow-y-auto">
+          ) : catalogLayout === 'grid' ? (
+            <div
+              className={`p-4 grid gap-3.5 max-h-[680px] overflow-y-auto bg-slate-50/40 ${
+                !basketOpen
+                  ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4'
+                  : 'grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3'
+              }`}
+            >
               {filteredCatalog.map((med) => {
                 const expired = isExpired(med.expiryDate);
                 const days = getDaysUntilExpiry(med.expiryDate);
                 const retail = med.retailPrice ?? med.unitCost * 1.5;
                 const low = med.quantity <= med.reorderThreshold;
+                const unitLabel = getProductUnitLabel(med.dosageForm, med.unit);
+                const pkg = getMedPackaging(med);
+                const hasBanig = pkg.pcsPerBanig > 1;
+                const hasBox = pkg.pcsPerBox > 1 && pkg.pcsPerBox !== pkg.pcsPerBanig;
+                const inCartQty = cart[med.id]?.qty ?? 0;
+                const remaining = Math.max(0, med.quantity - inCartQty);
 
                 return (
                   <div
                     key={med.id}
-                    className="px-4 py-3.5 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50/70"
+                    className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-3 hover:border-emerald-300 transition-colors"
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        <DrugThumbnail imageUrl={med.imageUrl} alt={med.name} size="md" />
+                        <div className="min-w-0 flex-1">
+                          <h3 className="font-semibold text-sm text-slate-900 leading-snug line-clamp-1">
+                            {med.name}
+                          </h3>
+                          <p className="text-[11px] font-mono text-slate-500 truncate">
+                            {med.ndcCode}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {med.genericName}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {low && (
+                          <button
+                            type="button"
+                            onClick={() => setRestockTarget(med)}
+                            title="Request Restock"
+                            className="p-1.5 text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-md border border-amber-200"
+                          >
+                            <PackagePlus className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setQrTargetMed(med)}
+                          title="View Medicine Batch QR Code"
+                          aria-label={`View QR code for ${med.name}`}
+                          className="p-1.5 text-emerald-700 bg-emerald-50/70 hover:bg-emerald-100 rounded-md border border-emerald-200"
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-2 space-y-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                          {formatCurrency(retail)}
+                          <span className="text-[11px] font-normal text-slate-500">
+                            {' '}
+                            / {unitLabel.singular.toLowerCase()}
+                          </span>
+                        </span>
+                        <span
+                          className={`text-[11px] font-mono tabular-nums ${
+                            med.quantity <= 0
+                              ? 'text-red-700 font-semibold'
+                              : low
+                                ? 'text-amber-600 font-medium'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {med.quantity} {unitLabel.plural} left
+                        </span>
+                      </div>
+
+                      {(hasBanig || hasBox) && (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-600">
+                          {hasBanig && (
+                            <span>
+                              Banig ({pkg.pcsPerBanig}):{' '}
+                              <strong className="text-slate-800">
+                                {formatCurrency(retail * pkg.pcsPerBanig)}
+                              </strong>
+                            </span>
+                          )}
+                          {hasBox && (
+                            <span>
+                              Box ({pkg.pcsPerBox}):{' '}
+                              <strong className="text-slate-800">
+                                {formatCurrency(retail * pkg.pcsPerBox)}
+                              </strong>
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
+                        <span
+                          className={
+                            expired
+                              ? 'text-red-700 font-medium'
+                              : days <= 30
+                                ? 'text-amber-700 font-medium'
+                                : ''
+                          }
+                        >
+                          Exp {med.expiryDate}
+                        </span>
+                        {inCartQty > 0 && (
+                          <span className="font-mono font-semibold text-emerald-700">
+                            In Basket: {inCartQty}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={remaining <= 0 || expired}
+                        onClick={() => addToCart(med, 1)}
+                        className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:bg-slate-200 disabled:text-slate-400 transition-colors whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>
+                          {expired
+                            ? 'Expired'
+                            : med.quantity <= 0
+                              ? 'Out'
+                              : `+1 ${unitLabel.singular}`}
+                        </span>
+                      </button>
+
+                      {hasBanig && (
+                        <button
+                          type="button"
+                          disabled={remaining < pkg.pcsPerBanig || expired}
+                          onClick={() => addToCart(med, pkg.pcsPerBanig)}
+                          title={`Add 1 Banig (${pkg.pcsPerBanig} ${unitLabel.plural}) · ${formatCurrency(
+                            retail * pkg.pcsPerBanig
+                          )}`}
+                          className="px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg disabled:opacity-45 disabled:hover:bg-emerald-50 transition-colors whitespace-nowrap font-mono tabular-nums"
+                        >
+                          +Banig ({pkg.pcsPerBanig})
+                        </button>
+                      )}
+
+                      {hasBox && (
+                        <button
+                          type="button"
+                          disabled={remaining < pkg.pcsPerBox || expired}
+                          onClick={() => addToCart(med, pkg.pcsPerBox)}
+                          title={`Add 1 Box (${pkg.pcsPerBox} ${unitLabel.plural}) · ${formatCurrency(
+                            retail * pkg.pcsPerBox
+                          )}`}
+                          className="px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg disabled:opacity-45 disabled:hover:bg-slate-100 transition-colors whitespace-nowrap font-mono tabular-nums"
+                        >
+                          +Box ({pkg.pcsPerBox})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200 max-h-[680px] overflow-y-auto">
+              {filteredCatalog.map((med) => {
+                const expired = isExpired(med.expiryDate);
+                const days = getDaysUntilExpiry(med.expiryDate);
+                const retail = med.retailPrice ?? med.unitCost * 1.5;
+                const low = med.quantity <= med.reorderThreshold;
+                const unitLabel = getProductUnitLabel(med.dosageForm, med.unit);
+                const pkg = getMedPackaging(med);
+                const hasBanig = pkg.pcsPerBanig > 1;
+                const hasBox = pkg.pcsPerBox > 1 && pkg.pcsPerBox !== pkg.pcsPerBanig;
+                const inCartQty = cart[med.id]?.qty ?? 0;
+                const remaining = Math.max(0, med.quantity - inCartQty);
+
+                return (
+                  <div
+                    key={med.id}
+                    className="px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <DrugThumbnail imageUrl={med.imageUrl} alt={med.name} size="md" />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span className="font-medium text-sm text-slate-900 truncate">
                             {med.name}
                           </span>
                           <span className="text-xs text-slate-500 font-mono">
                             {med.ndcCode}
                           </span>
+                          {inCartQty > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-mono font-semibold text-emerald-700">
+                              In Basket: {inCartQty}
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5 truncate">
                           {med.genericName} · {med.classification || 'Branded (Rx)'} ·{' '}
@@ -609,14 +1006,24 @@ export function PosCheckoutPage() {
                           >
                             Exp {med.expiryDate}
                           </span>
+                          {(hasBanig || hasBox) && (
+                            <span className="ml-1.5 font-mono text-[11px] text-slate-600">
+                              · {hasBanig ? `${pkg.pcsPerBanig}/banig` : ''}
+                              {hasBanig && hasBox ? ' · ' : ''}
+                              {hasBox ? `${pkg.pcsPerBox}/box` : ''}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-4 shrink-0">
-                      <div className="text-right font-mono tabular-nums">
+                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                      <div className="text-right font-mono tabular-nums mr-1">
                         <div className="text-sm font-semibold text-slate-900">
                           {formatCurrency(retail)}
+                          <span className="text-[11px] font-normal text-slate-500">
+                            /{unitLabel.singular.toLowerCase()}
+                          </span>
                         </div>
                         <div
                           className={`text-xs ${
@@ -654,13 +1061,49 @@ export function PosCheckoutPage() {
 
                       <button
                         type="button"
-                        disabled={med.quantity <= 0 || expired}
-                        onClick={() => addToCart(med)}
+                        disabled={remaining <= 0 || expired}
+                        onClick={() => addToCart(med, 1)}
                         className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:bg-slate-200 disabled:text-slate-400 transition-colors whitespace-nowrap"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>{expired ? 'Expired' : med.quantity <= 0 ? 'Out' : 'Add'}</span>
+                        <span>
+                          {expired
+                            ? 'Expired'
+                            : med.quantity <= 0
+                              ? 'Out'
+                              : hasBanig || hasBox
+                                ? `+1 ${unitLabel.singular}`
+                                : 'Add'}
+                        </span>
                       </button>
+
+                      {hasBanig && (
+                        <button
+                          type="button"
+                          disabled={remaining < pkg.pcsPerBanig || expired}
+                          onClick={() => addToCart(med, pkg.pcsPerBanig)}
+                          title={`Add 1 Banig (${pkg.pcsPerBanig} ${unitLabel.plural}) · ${formatCurrency(
+                            retail * pkg.pcsPerBanig
+                          )}`}
+                          className="px-2.5 py-2 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg disabled:opacity-45 disabled:hover:bg-emerald-50 transition-colors whitespace-nowrap font-mono tabular-nums"
+                        >
+                          +Banig ({pkg.pcsPerBanig})
+                        </button>
+                      )}
+
+                      {hasBox && (
+                        <button
+                          type="button"
+                          disabled={remaining < pkg.pcsPerBox || expired}
+                          onClick={() => addToCart(med, pkg.pcsPerBox)}
+                          title={`Add 1 Box (${pkg.pcsPerBox} ${unitLabel.plural}) · ${formatCurrency(
+                            retail * pkg.pcsPerBox
+                          )}`}
+                          className="px-2.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg disabled:opacity-45 disabled:hover:bg-slate-100 transition-colors whitespace-nowrap font-mono tabular-nums"
+                        >
+                          +Box ({pkg.pcsPerBox})
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -670,15 +1113,31 @@ export function PosCheckoutPage() {
         </section>
 
         {/* POS Checkout Basket */}
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
+        {basketOpen && (
+        <section
+          className={`${
+            wideCatalog ? 'lg:col-span-4' : 'lg:col-span-5'
+          } bg-white border border-slate-200 rounded-xl p-5 space-y-5 transition-all`}
+        >
           <div className="flex items-center justify-between pb-3 border-b border-slate-200">
             <div className="flex items-center gap-2">
               <ShoppingBag className="w-4 h-4 text-emerald-700" />
               <h2 className="text-sm font-semibold text-slate-900">Counter Basket</h2>
             </div>
-            <span className="text-xs font-mono text-slate-500 tabular-nums">
-              {cartTotals.units} unit(s)
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono text-slate-500 tabular-nums">
+                {cartTotals.units} unit(s)
+              </span>
+              <button
+                type="button"
+                onClick={toggleBasketOpen}
+                title="Close Counter Basket"
+                aria-label="Close Counter Basket"
+                className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {cartItems.length === 0 ? (
@@ -686,67 +1145,117 @@ export function PosCheckoutPage() {
               Select medications from the catalog to build a dispensing receipt.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+            <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
               {cartItems.map(({ medication, qty }) => {
                 const liveMed = medications.find((m) => m.id === medication.id) ?? medication;
                 const retail = liveMed.retailPrice ?? liveMed.unitCost * 1.5;
+                const unitLabel = getProductUnitLabel(liveMed.dosageForm, liveMed.unit);
+                const pkg = getMedPackaging(liveMed);
+                const hasBanig = pkg.pcsPerBanig > 1;
+                const hasBox = pkg.pcsPerBox > 1 && pkg.pcsPerBox !== pkg.pcsPerBanig;
+                const packSummary = formatPackSummary(
+                  qty,
+                  pkg.pcsPerBanig,
+                  pkg.pcsPerBox,
+                  unitLabel.plural
+                );
+                const remaining = Math.max(0, liveMed.quantity - qty);
+
                 return (
-                  <div
-                    key={liveMed.id}
-                    className="py-2.5 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <DrugThumbnail
-                        imageUrl={liveMed.imageUrl}
-                        alt={liveMed.name}
-                        size="sm"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-slate-900 truncate">
-                          {liveMed.name}
-                        </p>
-                        <p className="text-xs font-mono text-slate-500 tabular-nums">
-                          {formatCurrency(retail)} × {qty}
-                        </p>
+                  <div key={liveMed.id} className="py-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <DrugThumbnail
+                          imageUrl={liveMed.imageUrl}
+                          alt={liveMed.name}
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-slate-900 truncate">
+                            {liveMed.name}
+                          </p>
+                          <p className="text-xs font-mono text-slate-500 tabular-nums">
+                            {formatCurrency(retail)}/{unitLabel.singular.toLowerCase()} × {qty} ={' '}
+                            <strong className="text-slate-700">
+                              {formatCurrency(retail * qty)}
+                            </strong>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(medication.id, qty - 1)}
+                          className="p-1 border border-slate-200 rounded hover:bg-slate-100 text-slate-600"
+                          aria-label="Decrease quantity"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          max={liveMed.quantity}
+                          value={qty}
+                          onChange={(e) =>
+                            updateCartQty(medication.id, Number(e.target.value))
+                          }
+                          className="w-12 text-center border border-slate-200 rounded py-1 text-xs font-mono tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(medication.id, qty + 1)}
+                          className="p-1 border border-slate-200 rounded hover:bg-slate-100 text-slate-600"
+                          aria-label="Increase quantity"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(medication.id, 0)}
+                          className="p-1 text-slate-400 hover:text-red-700 ml-1"
+                          aria-label="Remove item"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(medication.id, qty - 1)}
-                        className="p-1 border border-slate-200 rounded hover:bg-slate-100 text-slate-600"
-                        aria-label="Decrease quantity"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <input
-                        type="number"
-                        min={1}
-                        max={medication.quantity}
-                        value={qty}
-                        onChange={(e) =>
-                          updateCartQty(medication.id, Number(e.target.value))
-                        }
-                        className="w-12 text-center border border-slate-200 rounded py-1 text-xs font-mono tabular-nums"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(medication.id, qty + 1)}
-                        className="p-1 border border-slate-200 rounded hover:bg-slate-100 text-slate-600"
-                        aria-label="Increase quantity"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(medication.id, 0)}
-                        className="p-1 text-slate-400 hover:text-red-700 ml-1"
-                        aria-label="Remove item"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    {(packSummary || hasBanig || hasBox) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pl-11 text-[11px]">
+                        <span className="font-mono text-emerald-700">
+                          {packSummary ? `= ${packSummary}` : ''}
+                        </span>
+                        {(hasBanig || hasBox) && (
+                          <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                            {hasBanig && (
+                              <button
+                                type="button"
+                                disabled={remaining < pkg.pcsPerBanig}
+                                onClick={() =>
+                                  updateCartQty(medication.id, qty + pkg.pcsPerBanig)
+                                }
+                                className="px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
+                              >
+                                +Banig ({pkg.pcsPerBanig})
+                              </button>
+                            )}
+                            {hasBox && (
+                              <button
+                                type="button"
+                                disabled={remaining < pkg.pcsPerBox}
+                                onClick={() =>
+                                  updateCartQty(medication.id, qty + pkg.pcsPerBox)
+                                }
+                                className="px-2 py-0.5 rounded border border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-40"
+                              >
+                                +Box ({pkg.pcsPerBox})
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1148,6 +1657,7 @@ export function PosCheckoutPage() {
             </button>
           </div>
         </section>
+        )}
       </div>
 
       {restockTarget && uid && (
