@@ -12,6 +12,8 @@ import {
   ArrowRight,
   BookOpen,
   CheckCircle2,
+  ExternalLink,
+  FileCheck2,
   History,
   PackagePlus,
   Percent,
@@ -39,9 +41,11 @@ import {
   getPhMemoSrp,
 } from '../lib/phMemoSrp';
 import {
+  buildGooglePriceSearchUrl,
   calculateMarginPct,
   DRUG_CLASSIFICATIONS,
   formatCurrency,
+  getProductUnitLabel,
   MEDICATION_CATEGORIES,
 } from '../lib/validation';
 import type { Medication, PriceChangeLog } from '../types/pharmacy';
@@ -525,11 +529,24 @@ export function RetailPricePage() {
         retailPrice: ownerPrice,
       });
       const comparison = compareOwnerVsMemoSrp(ownerPrice, memo);
+      const packQty = stockedMed
+        ? stockedMed.quantity
+        : Math.max(
+            1,
+            Math.round(ref.boxes || 1) *
+              Math.round(ref.banigPerBox || 1) *
+              Math.round(ref.pcsPerBanig || 1)
+          );
+      const unitProfit = Number((ownerPrice - unitCost).toFixed(2));
+      const itemTotalProfit = Number((unitProfit * packQty).toFixed(2));
       return {
         ref,
         stockedMed,
         ownerPrice,
         unitCost,
+        packQty,
+        unitProfit,
+        itemTotalProfit,
         memo,
         comparison,
         marginPct: calculateMarginPct(unitCost, ownerPrice),
@@ -541,11 +558,15 @@ export function RetailPricePage() {
     let sumRetail = 0;
     let sumMargin = 0;
     let lowMarginCount = 0;
+    let totalStockCost = 0;
+    let totalStockRetail = 0;
     for (const m of medications) {
       const retail = getEffectiveRetail(m);
       const margin = calculateMarginPct(m.unitCost, retail);
       sumRetail += retail;
       sumMargin += margin;
+      totalStockCost += m.unitCost * m.quantity;
+      totalStockRetail += retail * m.quantity;
       if (margin < 15 || retail < m.unitCost) {
         lowMarginCount += 1;
       }
@@ -554,7 +575,9 @@ export function RetailPricePage() {
     let compliantCatalogCount = 0;
     let overCapCatalogCount = 0;
     let aboveCatalogCount = 0;
+    let totalCatalogProfit = 0;
     for (const row of allProductComparisons) {
+      totalCatalogProfit += row.itemTotalProfit;
       if (row.comparison.status === 'below' || row.comparison.status === 'match') {
         compliantCatalogCount += 1;
       } else if (row.comparison.status === 'over_cap') {
@@ -569,6 +592,10 @@ export function RetailPricePage() {
       avgRetail: medications.length > 0 ? sumRetail / medications.length : 0,
       avgMargin: medications.length > 0 ? Math.round(sumMargin / medications.length) : 0,
       lowMarginCount,
+      totalStockCost: Number(totalStockCost.toFixed(2)),
+      totalStockRetail: Number(totalStockRetail.toFixed(2)),
+      totalStockProfit: Number((totalStockRetail - totalStockCost).toFixed(2)),
+      totalCatalogProfit: Number(totalCatalogProfit.toFixed(2)),
       compliantCatalogCount,
       compliantCatalogPct:
         totalCatalog > 0 ? Math.round((compliantCatalogCount / totalCatalog) * 100) : 100,
@@ -672,6 +699,51 @@ export function RetailPricePage() {
     classificationFilter,
     marginFilter,
   ]);
+
+  const filteredInventorySummary = useMemo(() => {
+    let totalUnits = 0;
+    let totalCost = 0;
+    let totalSelling = 0;
+    for (const med of filteredMedications) {
+      const raw = Object.prototype.hasOwnProperty.call(draftPrices, med.id)
+        ? Number(draftPrices[med.id])
+        : getEffectiveRetail(med);
+      const effectivePrice =
+        Number.isFinite(raw) && raw >= 0 && raw <= 100000
+          ? Number(raw.toFixed(2))
+          : getEffectiveRetail(med);
+      totalUnits += med.quantity;
+      totalCost += med.unitCost * med.quantity;
+      totalSelling += effectivePrice * med.quantity;
+    }
+    const totalProfit = totalSelling - totalCost;
+    return {
+      totalUnits,
+      totalCost: Number(totalCost.toFixed(2)),
+      totalSelling: Number(totalSelling.toFixed(2)),
+      totalProfit: Number(totalProfit.toFixed(2)),
+      marginPct: calculateMarginPct(totalCost, totalSelling),
+    };
+  }, [filteredMedications, draftPrices]);
+
+  const filteredCatalogSummary = useMemo(() => {
+    let totalUnits = 0;
+    let totalCost = 0;
+    let totalSelling = 0;
+    for (const row of filteredCatalogComparisons) {
+      totalUnits += row.packQty;
+      totalCost += row.unitCost * row.packQty;
+      totalSelling += row.ownerPrice * row.packQty;
+    }
+    const totalProfit = totalSelling - totalCost;
+    return {
+      totalUnits,
+      totalCost: Number(totalCost.toFixed(2)),
+      totalSelling: Number(totalSelling.toFixed(2)),
+      totalProfit: Number(totalProfit.toFixed(2)),
+      marginPct: calculateMarginPct(totalCost, totalSelling),
+    };
+  }, [filteredCatalogComparisons]);
 
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1001,21 +1073,22 @@ export function RetailPricePage() {
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-1.5">Average Owner Margin</p>
+          <p className="text-xs font-medium text-slate-500 mb-1.5">
+            Total Inventory Profit &amp; Margin
+          </p>
           <p className="text-2xl font-semibold text-emerald-700 font-mono tabular-nums">
-            {metrics.avgMargin}%{' '}
-            <span className="text-xs font-normal text-slate-500">
-              (Avg {formatCurrency(metrics.avgRetail)})
-            </span>
+            {metrics.totalStockProfit >= 0 ? '+' : ''}
+            {formatCurrency(metrics.totalStockProfit)}
           </p>
           <p
             className={`text-xs mt-1 tabular-nums ${
               metrics.lowMarginCount > 0 ? 'text-amber-700 font-medium' : 'text-slate-500'
             }`}
           >
+            Avg Margin {metrics.avgMargin}% (Avg {formatCurrency(metrics.avgRetail)})
             {metrics.lowMarginCount > 0
-              ? `${metrics.lowMarginCount} stocked batch(es) below 15% margin`
-              : 'Healthy stocked profit margin'}
+              ? ` · ${metrics.lowMarginCount} low margin`
+              : ''}
           </p>
         </div>
 
@@ -1164,6 +1237,44 @@ export function RetailPricePage() {
                 </div>
               </div>
             )}
+
+            {filteredMedications.length > 0 && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="text-slate-600 font-medium">
+                  All Listed Products ({filteredMedications.length} items ·{' '}
+                  <span className="font-mono tabular-nums">
+                    {filteredInventorySummary.totalUnits.toLocaleString()}
+                  </span>{' '}
+                  units)
+                </span>
+                <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
+                  <span className="text-slate-600">
+                    Total Cost:{' '}
+                    <strong className="text-slate-900">
+                      {formatCurrency(filteredInventorySummary.totalCost)}
+                    </strong>
+                  </span>
+                  <span className="text-slate-600">
+                    Total Selling:{' '}
+                    <strong className="text-slate-900">
+                      {formatCurrency(filteredInventorySummary.totalSelling)}
+                    </strong>
+                  </span>
+                  <span
+                    className={
+                      filteredInventorySummary.totalProfit >= 0
+                        ? 'text-emerald-700 font-semibold'
+                        : 'text-red-700 font-semibold'
+                    }
+                  >
+                    Total Profit (All Items):{' '}
+                    {filteredInventorySummary.totalProfit >= 0 ? '+' : ''}
+                    {formatCurrency(filteredInventorySummary.totalProfit)} (
+                    {filteredInventorySummary.marginPct}%)
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Pricing Table */}
@@ -1213,7 +1324,7 @@ export function RetailPricePage() {
                     <th className="py-3 px-3 text-right">Unit Cost</th>
                     <th className="py-3 px-3 text-right">PH Memo SRP</th>
                     <th className="py-3 px-4">Owner Price (₱)</th>
-                    <th className="py-3 px-3 text-right">Owner vs Memo &amp; Margin</th>
+                    <th className="py-3 px-3 text-right">Owner vs Memo &amp; Profit</th>
                     <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
@@ -1231,9 +1342,17 @@ export function RetailPricePage() {
                     const memo = getPhMemoSrp(med);
                     const srpComparison = compareOwnerVsMemoSrp(effectivePreview, memo);
                     const unitProfit = effectivePreview - med.unitCost;
+                    const itemTotalProfit = Number((unitProfit * med.quantity).toFixed(2));
+                    const unitLabel = getProductUnitLabel(med.dosageForm, med.unit);
                     const marginPct = calculateMarginPct(med.unitCost, effectivePreview);
                     const isLoss = effectivePreview < med.unitCost;
                     const isThinMargin = !isLoss && marginPct < 15;
+                    const needsRx = (med.classification || 'Branded (Rx)') === 'Branded (Rx)';
+                    const googleSearch = buildGooglePriceSearchUrl({
+                      name: med.name,
+                      genericName: med.genericName,
+                      dosageForm: med.dosageForm,
+                    });
 
                     return (
                       <tr
@@ -1256,13 +1375,33 @@ export function RetailPricePage() {
                           <div className="flex items-start gap-3">
                             <DrugThumbnail imageUrl={med.imageUrl} alt={med.name} size="md" />
                             <div className="min-w-0">
-                              <p className="font-semibold text-slate-900">{med.name}</p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="font-semibold text-slate-900">{med.name}</p>
+                                {needsRx && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-[10px] font-semibold text-amber-900">
+                                    <FileCheck2 className="w-3 h-3 text-amber-700" />
+                                    <span>Needs Prescription (Rx)</span>
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-xs text-slate-500 mt-0.5">
-                                {med.genericName} · {med.classification || 'Branded (Rx)'}
+                                {med.genericName} · {med.dosageForm} · {med.classification || 'Branded (Rx)'}
                               </p>
-                              <p className="text-xs font-mono text-slate-500 mt-0.5 tabular-nums">
-                                {med.ndcCode} · {med.batchNumber} · {med.quantity} {med.unit}
-                              </p>
+                              <div className="flex flex-wrap items-center gap-2 mt-1">
+                                <span className="text-xs font-mono text-slate-500 tabular-nums">
+                                  {med.ndcCode} · {med.batchNumber} · {med.quantity} {med.unit}
+                                </span>
+                                <a
+                                  href={googleSearch.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={`Search Google price for: ${googleSearch.query}`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-medium text-blue-700 transition-colors"
+                                >
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                  <span>Google Price</span>
+                                </a>
+                              </div>
                             </div>
                           </div>
                         </td>
@@ -1396,11 +1535,21 @@ export function RetailPricePage() {
                                 ? 'text-red-700'
                                 : isThinMargin
                                   ? 'text-amber-700'
-                                  : 'text-slate-600'
+                                  : 'text-slate-700'
                             }`}
                           >
-                            Margin: {unitProfit >= 0 ? '+' : ''}
+                            Profit/{unitLabel.singular.toLowerCase()}:{' '}
+                            {unitProfit >= 0 ? '+' : ''}
                             {formatCurrency(unitProfit)} ({marginPct}%)
+                          </div>
+                          <div
+                            className={`text-xs font-semibold mt-0.5 ${
+                              itemTotalProfit >= 0 ? 'text-emerald-700' : 'text-red-700'
+                            }`}
+                          >
+                            Item Profit ({med.quantity} {unitLabel.plural}):{' '}
+                            {itemTotalProfit >= 0 ? '+' : ''}
+                            {formatCurrency(itemTotalProfit)}
                           </div>
                           {isLoss && (
                             <div className="text-[11px] font-sans text-red-700 font-medium inline-flex items-center justify-end gap-1 mt-0.5">
@@ -1442,6 +1591,30 @@ export function RetailPricePage() {
                     );
                   })}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 bg-slate-50/90 text-xs font-semibold">
+                    <td colSpan={2} className="py-3 px-4 text-slate-700">
+                      All Listed Products Total ({filteredMedications.length} items ·{' '}
+                      <span className="font-mono tabular-nums">
+                        {filteredInventorySummary.totalUnits.toLocaleString()}
+                      </span>{' '}
+                      units)
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700">
+                      {formatCurrency(filteredInventorySummary.totalCost)}
+                    </td>
+                    <td className="py-3 px-3 text-right text-slate-500">—</td>
+                    <td className="py-3 px-4 font-mono tabular-nums text-slate-900">
+                      Selling Total: {formatCurrency(filteredInventorySummary.totalSelling)}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-emerald-700">
+                      {filteredInventorySummary.totalProfit >= 0 ? '+' : ''}
+                      {formatCurrency(filteredInventorySummary.totalProfit)} (
+                      {filteredInventorySummary.marginPct}%)
+                    </td>
+                    <td className="py-3 px-4" />
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}
@@ -1533,6 +1706,38 @@ export function RetailPricePage() {
                 Showing {filteredCatalogComparisons.length} of {allProductComparisons.length} products
               </span>
             </div>
+
+            {filteredCatalogComparisons.length > 0 && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="text-slate-600 font-medium">
+                  All {filteredCatalogComparisons.length} Products Profit Overview (
+                  <span className="font-mono tabular-nums">
+                    {filteredCatalogSummary.totalUnits.toLocaleString()}
+                  </span>{' '}
+                  stock/pack units)
+                </span>
+                <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
+                  <span className="text-slate-600">
+                    Total Cost:{' '}
+                    <strong className="text-slate-900">
+                      {formatCurrency(filteredCatalogSummary.totalCost)}
+                    </strong>
+                  </span>
+                  <span className="text-slate-600">
+                    Total Selling:{' '}
+                    <strong className="text-slate-900">
+                      {formatCurrency(filteredCatalogSummary.totalSelling)}
+                    </strong>
+                  </span>
+                  <span className="text-emerald-700 font-semibold">
+                    Total Profit (All Products):{' '}
+                    {filteredCatalogSummary.totalProfit >= 0 ? '+' : ''}
+                    {formatCurrency(filteredCatalogSummary.totalProfit)} (
+                    {filteredCatalogSummary.marginPct}%)
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {filteredCatalogComparisons.length === 0 ? (
@@ -1553,15 +1758,34 @@ export function RetailPricePage() {
                     <th className="py-3 px-4">Product &amp; Category</th>
                     <th className="py-3 px-3 text-right">Unit Cost</th>
                     <th className="py-3 px-3 text-right">PH Memo SRP (₱)</th>
-                    <th className="py-3 px-3 text-right">Owner Price (₱)</th>
+                    <th className="py-3 px-3 text-right">Owner Price &amp; Profit</th>
                     <th className="py-3 px-3 text-right">Variance (Owner vs Memo)</th>
                     <th className="py-3 px-4 text-right">Quick Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm">
                   {filteredCatalogComparisons.map((row) => {
-                    const { ref, stockedMed, ownerPrice, unitCost, memo, comparison, marginPct } =
-                      row;
+                    const {
+                      ref,
+                      stockedMed,
+                      ownerPrice,
+                      unitCost,
+                      packQty,
+                      unitProfit,
+                      itemTotalProfit,
+                      memo,
+                      comparison,
+                      marginPct,
+                    } = row;
+                    const needsRx = ref.classification === 'Branded (Rx)';
+                    const unitLabel = getProductUnitLabel(ref.dosageForm, ref.unit);
+                    const googleSearch = buildGooglePriceSearchUrl({
+                      name: ref.brandName,
+                      genericName: ref.genericName,
+                      strength: ref.strength,
+                      dosageForm: ref.dosageForm,
+                    });
+
                     return (
                       <tr key={ref.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3 px-4">
@@ -1572,7 +1796,7 @@ export function RetailPricePage() {
                               size="md"
                             />
                             <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <p className="font-semibold text-slate-900">{ref.brandName}</p>
                                 {stockedMed ? (
                                   <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
@@ -1583,13 +1807,31 @@ export function RetailPricePage() {
                                     Catalog Only
                                   </span>
                                 )}
+                                {needsRx && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-[10px] font-semibold text-amber-900">
+                                    <FileCheck2 className="w-3 h-3 text-amber-700" />
+                                    <span>Needs Prescription (Rx)</span>
+                                  </span>
+                                )}
                               </div>
                               <p className="text-xs text-slate-500 mt-0.5">
-                                {ref.genericName} · {ref.category}
+                                {ref.genericName} {ref.strength} · {ref.dosageForm} · {ref.category}
                               </p>
-                              <p className="text-xs font-mono text-slate-500 mt-0.5">
-                                {ref.skuCode} · {ref.manufacturer}
-                              </p>
+                              <div className="flex flex-wrap items-center gap-2 mt-1">
+                                <span className="text-xs font-mono text-slate-500">
+                                  {ref.skuCode} · {ref.manufacturer}
+                                </span>
+                                <a
+                                  href={googleSearch.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={`Search Google price for: ${googleSearch.query}`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-medium text-blue-700 transition-colors"
+                                >
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                  <span>Google Price</span>
+                                </a>
+                              </div>
                             </div>
                           </div>
                         </td>
@@ -1616,8 +1858,14 @@ export function RetailPricePage() {
                           <p className="font-semibold text-slate-900">
                             {formatCurrency(ownerPrice)}
                           </p>
-                          <p className="text-[11px] font-sans text-slate-500 mt-0.5">
-                            {marginPct}% margin · {stockedMed ? 'Live POS' : 'Template'}
+                          <p className="text-[11px] text-slate-600 mt-0.5">
+                            {unitProfit >= 0 ? '+' : ''}
+                            {formatCurrency(unitProfit)}/{unitLabel.singular.toLowerCase()} ({marginPct}%)
+                          </p>
+                          <p className="text-[11px] font-semibold text-emerald-700 mt-0.5">
+                            Profit ({packQty} {unitLabel.plural}):{' '}
+                            {itemTotalProfit >= 0 ? '+' : ''}
+                            {formatCurrency(itemTotalProfit)}
                           </p>
                         </td>
 
@@ -1681,6 +1929,30 @@ export function RetailPricePage() {
                     );
                   })}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 bg-slate-50/90 text-xs font-semibold">
+                    <td className="py-3 px-4 text-slate-700">
+                      All Listed Products Total ({filteredCatalogComparisons.length} items ·{' '}
+                      <span className="font-mono tabular-nums">
+                        {filteredCatalogSummary.totalUnits.toLocaleString()}
+                      </span>{' '}
+                      units)
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700">
+                      {formatCurrency(filteredCatalogSummary.totalCost)}
+                    </td>
+                    <td className="py-3 px-3 text-right text-slate-500">—</td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-emerald-700">
+                      {formatCurrency(filteredCatalogSummary.totalSelling)} · Profit{' '}
+                      {filteredCatalogSummary.totalProfit >= 0 ? '+' : ''}
+                      {formatCurrency(filteredCatalogSummary.totalProfit)}
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600">
+                      {filteredCatalogSummary.marginPct}% avg margin
+                    </td>
+                    <td className="py-3 px-4" />
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}

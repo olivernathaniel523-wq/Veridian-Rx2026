@@ -1,8 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Camera, Download, QrCode, Search, ShieldCheck, X } from 'lucide-react';
+import {
+  Camera,
+  Download,
+  ExternalLink,
+  FileCheck2,
+  QrCode,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { useBranding } from '../context/BrandingContext';
 import {
+  buildGooglePriceSearchUrl,
   extractMedicineQrToken,
   formatCurrency,
   formatMedicineQrPayload,
@@ -236,34 +246,60 @@ export function MedicineQrModal({
             </div>
           </div>
 
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 flex items-center gap-2 text-xs text-emerald-900">
-            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+          <div
+            className={`rounded-lg border px-3.5 py-2.5 flex items-center gap-2 text-xs ${
+              (medication.classification || 'Branded (Rx)') === 'Branded (Rx)'
+                ? 'border-amber-300 bg-amber-50 text-amber-900'
+                : 'border-emerald-200 bg-emerald-50/60 text-emerald-900'
+            }`}
+          >
+            {(medication.classification || 'Branded (Rx)') === 'Branded (Rx)' ? (
+              <FileCheck2 className="w-4 h-4 text-amber-700 shrink-0" />
+            ) : (
+              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+            )}
             <span>
-              Classification:{' '}
-              <strong>{medication.classification || 'Branded (Rx)'}</strong>
-              {medication.classification === 'Branded (Rx)'
-                ? ' — Requires Prescription (Rx) Verification before POS dispensing.'
-                : ' — Over-the-Counter (OTC) instant scan-to-cart.'}
+              {(medication.classification || 'Branded (Rx)') === 'Branded (Rx)'
+                ? 'Notice: This product needs a verified Prescription (Rx) before dispensing.'
+                : `${medication.classification} — Over-the-Counter (OTC) instant scan-to-cart.`}
             </span>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-700 hover:text-slate-900 rounded-lg border border-slate-200"
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <a
+              href={
+                buildGooglePriceSearchUrl({
+                  name: medication.name,
+                  genericName: medication.genericName,
+                  dosageForm: medication.dosageForm,
+                }).url
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors"
             >
-              Close
-            </button>
-            <button
-              type="button"
-              disabled={downloading}
-              onClick={() => void handleDownloadLabel()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60"
-            >
-              <Download className="w-4 h-4" />
-              <span>{downloading ? 'Generating...' : 'Download QR Label PNG'}</span>
-            </button>
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Search Google Price</span>
+            </a>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-sm font-medium text-slate-700 hover:text-slate-900 rounded-lg border border-slate-200"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={downloading}
+                onClick={() => void handleDownloadLabel()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60"
+              >
+                <Download className="w-4 h-4" />
+                <span>{downloading ? 'Generating...' : 'Download QR Label PNG'}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -554,9 +590,16 @@ export function MedicineQrScannerModal({
                       <div className="flex items-center gap-2.5 min-w-0">
                         <DrugThumbnail imageUrl={med.imageUrl} alt={med.name} size="sm" />
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 truncate">
-                            {med.name}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-xs font-semibold text-slate-900 truncate">
+                              {med.name}
+                            </p>
+                            {(med.classification || 'Branded (Rx)') === 'Branded (Rx)' && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-[10px] font-semibold text-amber-900">
+                                Needs Prescription (Rx)
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] font-mono text-slate-500 truncate">
                             {med.ndcCode} · {med.batchNumber} · Exp {med.expiryDate}
                           </p>

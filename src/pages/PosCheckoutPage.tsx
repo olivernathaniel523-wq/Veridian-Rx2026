@@ -801,11 +801,16 @@ export function PosCheckoutPage() {
                 const hasBox = pkg.pcsPerBox > 1 && pkg.pcsPerBox !== pkg.pcsPerBanig;
                 const inCartQty = cart[med.id]?.qty ?? 0;
                 const remaining = Math.max(0, med.quantity - inCartQty);
+                const needsRx = (med.classification || 'Branded (Rx)') === 'Branded (Rx)';
 
                 return (
                   <div
                     key={med.id}
-                    className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-3 hover:border-emerald-300 transition-colors"
+                    className={`rounded-xl border bg-white p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                      needsRx
+                        ? 'border-amber-200 hover:border-amber-300'
+                        : 'border-slate-200 hover:border-emerald-300'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -909,6 +914,13 @@ export function PosCheckoutPage() {
                       </div>
                     </div>
 
+                    {needsRx && (
+                      <div className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 flex items-center gap-1.5">
+                        <FileCheck2 className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                        <span>Notice: This product needs a Prescription (Rx)</span>
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
@@ -971,6 +983,7 @@ export function PosCheckoutPage() {
                 const hasBox = pkg.pcsPerBox > 1 && pkg.pcsPerBox !== pkg.pcsPerBanig;
                 const inCartQty = cart[med.id]?.qty ?? 0;
                 const remaining = Math.max(0, med.quantity - inCartQty);
+                const needsRx = (med.classification || 'Branded (Rx)') === 'Branded (Rx)';
 
                 return (
                   <div
@@ -987,6 +1000,12 @@ export function PosCheckoutPage() {
                           <span className="text-xs text-slate-500 font-mono">
                             {med.ndcCode}
                           </span>
+                          {needsRx && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-[10px] font-semibold text-amber-900">
+                              <FileCheck2 className="w-3 h-3 text-amber-700" />
+                              <span>Needs Prescription (Rx)</span>
+                            </span>
+                          )}
                           {inCartQty > 0 && (
                             <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-mono font-semibold text-emerald-700">
                               In Basket: {inCartQty}
@@ -1171,9 +1190,16 @@ export function PosCheckoutPage() {
                           size="sm"
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-slate-900 truncate">
-                            {liveMed.name}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-sm font-medium text-slate-900 truncate">
+                              {liveMed.name}
+                            </p>
+                            {(liveMed.classification || 'Branded (Rx)') === 'Branded (Rx)' && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-[10px] font-semibold text-amber-900">
+                                Rx Required
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs font-mono text-slate-500 tabular-nums">
                             {formatCurrency(retail)}/{unitLabel.singular.toLowerCase()} × {qty} ={' '}
                             <strong className="text-slate-700">

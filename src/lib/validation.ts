@@ -255,4 +255,46 @@ export function getProductUnitLabel(
   }
 }
 
+export function buildGooglePriceSearchUrl(params: {
+  name: string;
+  genericName?: string;
+  strength?: string;
+  dosageForm?: string;
+}): { query: string; url: string } {
+  const parts: string[] = [];
+  const cleanName = params.name.trim();
+  const cleanGeneric = (params.genericName || '').trim();
+  const cleanStrength = (params.strength || '').trim();
+  const cleanForm = (params.dosageForm || '').trim();
+
+  if (cleanName) parts.push(cleanName);
+  if (
+    cleanGeneric &&
+    cleanGeneric.toLowerCase() !== cleanName.toLowerCase() &&
+    !cleanName.toLowerCase().includes(cleanGeneric.toLowerCase())
+  ) {
+    parts.push(cleanGeneric);
+  }
+  if (
+    cleanStrength &&
+    !parts.join(' ').toLowerCase().includes(cleanStrength.toLowerCase())
+  ) {
+    parts.push(cleanStrength);
+  }
+  if (
+    cleanForm &&
+    cleanForm !== 'Retail Goods' &&
+    cleanForm !== 'Personal Care' &&
+    !parts.join(' ').toLowerCase().includes(cleanForm.toLowerCase())
+  ) {
+    parts.push(cleanForm);
+  }
+
+  parts.push('Philippines price');
+  const query = parts.join(' ').replace(/\s+/g, ' ').trim();
+  return {
+    query,
+    url: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+  };
+}
 
