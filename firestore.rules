@@ -172,7 +172,7 @@ service cloud.firestore {
           'totalUnits', 'totalAmount', 'totalCost', 'itemSummary',
           'status', 'sellerUid', 'sellerName', 'sellerRole',
           'loyaltyCardId', 'loyaltyCardNumber', 'pointsEarned', 'pointsRedeemed',
-          'subtotalAmount', 'lineItemsJson',
+          'subtotalAmount', 'lineItemsJson', 'prescriptionId', 'rxNumber',
           'createdAt'
         ]) &&
         isValidId(data.id) &&
@@ -195,6 +195,8 @@ service cloud.firestore {
         (!('pointsRedeemed' in data.keys()) || (data.pointsRedeemed is number && data.pointsRedeemed >= 0 && data.pointsRedeemed <= 100000)) &&
         (!('subtotalAmount' in data.keys()) || (data.subtotalAmount is number && data.subtotalAmount >= 0 && data.subtotalAmount <= 1000000)) &&
         (!('lineItemsJson' in data.keys()) || (data.lineItemsJson is string && data.lineItemsJson.size() <= 8000)) &&
+        (!('prescriptionId' in data.keys()) || (data.prescriptionId is string && data.prescriptionId.size() <= 128)) &&
+        (!('rxNumber' in data.keys()) || (data.rxNumber is string && data.rxNumber.size() <= 40)) &&
         data.createdAt is timestamp;
     }
 
@@ -351,6 +353,72 @@ service cloud.firestore {
         data.issuedByName is string && data.issuedByName.size() >= 2 && data.issuedByName.size() <= 80 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidPrescription(data, rxId) {
+      return data.keys().hasAll([
+          'id', 'rxNumber', 'patientName', 'patientAgeOrDob', 'prescriberName',
+          'prcLicenseNo', 'clinicOrHospital', 'prescribedDate', 'medicationSummary',
+          'linkedMedicationId', 'notes', 'status', 'submittedByUid',
+          'submittedByName', 'submittedByRole', 'verifiedByUid', 'verifiedByName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'rxNumber', 'patientName', 'patientAgeOrDob', 'prescriberName',
+          'prcLicenseNo', 'clinicOrHospital', 'prescribedDate', 'medicationSummary',
+          'linkedMedicationId', 'rxImageUrl', 'notes', 'status', 'submittedByUid',
+          'submittedByName', 'submittedByRole', 'verifiedByUid', 'verifiedByName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == rxId &&
+        data.rxNumber is string && data.rxNumber.size() >= 3 && data.rxNumber.size() <= 40 &&
+        data.patientName is string && data.patientName.size() >= 2 && data.patientName.size() <= 100 &&
+        data.patientAgeOrDob is string && data.patientAgeOrDob.size() <= 30 &&
+        data.prescriberName is string && data.prescriberName.size() >= 2 && data.prescriberName.size() <= 100 &&
+        data.prcLicenseNo is string && data.prcLicenseNo.size() >= 3 && data.prcLicenseNo.size() <= 40 &&
+        data.clinicOrHospital is string && data.clinicOrHospital.size() <= 120 &&
+        data.prescribedDate is string && data.prescribedDate.size() == 10 && data.prescribedDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.medicationSummary is string && data.medicationSummary.size() >= 2 && data.medicationSummary.size() <= 240 &&
+        data.linkedMedicationId is string && data.linkedMedicationId.size() <= 128 &&
+        (!('rxImageUrl' in data.keys()) || (data.rxImageUrl is string && data.rxImageUrl.size() <= 120000)) &&
+        data.notes is string && data.notes.size() <= 240 &&
+        data.status in ['pending', 'verified', 'dispensed', 'rejected'] &&
+        isValidId(data.submittedByUid) &&
+        data.submittedByName is string && data.submittedByName.size() >= 2 && data.submittedByName.size() <= 80 &&
+        data.submittedByRole in ['staff', 'admin'] &&
+        data.verifiedByUid is string && data.verifiedByUid.size() <= 128 &&
+        data.verifiedByName is string && data.verifiedByName.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPriceChange(data, priceChangeId) {
+      return data.keys().hasAll([
+          'id', 'medicationId', 'medicationName', 'ndcCode', 'batchNumber',
+          'unitCost', 'previousPrice', 'newPrice', 'reason', 'syncedReference',
+          'changedByUid', 'changedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'medicationId', 'medicationName', 'ndcCode', 'batchNumber',
+          'unitCost', 'previousPrice', 'newPrice', 'reason', 'syncedReference',
+          'changedByUid', 'changedByName', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == priceChangeId &&
+        isValidId(data.medicationId) &&
+        data.medicationName is string && data.medicationName.size() >= 2 && data.medicationName.size() <= 120 &&
+        data.ndcCode is string && data.ndcCode.size() >= 3 && data.ndcCode.size() <= 32 &&
+        data.batchNumber is string && data.batchNumber.size() >= 2 && data.batchNumber.size() <= 40 &&
+        data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 100000 &&
+        data.previousPrice is number && data.previousPrice >= 0 && data.previousPrice <= 100000 &&
+        data.newPrice is number && data.newPrice >= 0 && data.newPrice <= 100000 &&
+        data.reason is string && data.reason.size() <= 160 &&
+        data.syncedReference is bool &&
+        isValidId(data.changedByUid) &&
+        data.changedByUid == request.auth.uid &&
+        data.changedByName is string && data.changedByName.size() >= 2 && data.changedByName.size() <= 80 &&
+        data.createdAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -564,6 +632,68 @@ service cloud.firestore {
           )
         );
       allow delete: if isAdmin() && isValidId(cardId);
+    }
+
+    match /prescriptions/{prescriptionId} {
+      allow get: if isValidId(prescriptionId) && isActiveMember();
+      allow list: if isActiveMember();
+      allow create: if isActiveMember() && isValidId(prescriptionId) &&
+        isValidPrescription(incoming(), prescriptionId) &&
+        incoming().submittedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().linkedMedicationId == '' ||
+          exists(/databases/$(database)/documents/medications/$(incoming().linkedMedicationId))
+        ) && (
+          (
+            isAdmin() && (
+              (incoming().status == 'pending' && incoming().verifiedByUid == '' && incoming().verifiedByName == '') ||
+              (incoming().status == 'verified' && incoming().verifiedByUid == request.auth.uid)
+            )
+          ) ||
+          (
+            isActiveUser() &&
+            incoming().submittedByRole == 'staff' &&
+            incoming().status == 'pending' &&
+            incoming().verifiedByUid == '' &&
+            incoming().verifiedByName == ''
+          )
+        );
+      allow update: if isActiveMember() && isValidId(prescriptionId) &&
+        isValidPrescription(incoming(), prescriptionId) &&
+        incoming().id == existing().id &&
+        incoming().submittedByUid == existing().submittedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'verifiedByUid', 'verifiedByName', 'notes',
+              'rxNumber', 'patientName', 'patientAgeOrDob', 'prescriberName',
+              'prcLicenseNo', 'clinicOrHospital', 'prescribedDate',
+              'medicationSummary', 'linkedMedicationId', 'rxImageUrl', 'updatedAt'
+            ])
+          ) ||
+          (
+            isActiveUser() &&
+            existing().status == 'verified' &&
+            incoming().status == 'dispensed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(prescriptionId);
+    }
+
+    match /priceChanges/{priceChangeId} {
+      allow get: if isValidId(priceChangeId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(priceChangeId) &&
+        isValidPriceChange(incoming(), priceChangeId) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/medications/$(incoming().medicationId));
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

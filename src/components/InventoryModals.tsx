@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Search, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Check, Lock, Search, X } from 'lucide-react';
 import {
   calculateMarginPct,
   DOSAGE_FORMS,
@@ -13,7 +14,7 @@ import {
   type DrugReferenceItem,
 } from '../lib/drugReference';
 import { useDrugReferences } from '../context/DrugReferenceContext';
-import { DrugImagePicker, DrugThumbnail } from './DrugThumbnail';
+import { DrugThumbnail } from './DrugThumbnail';
 import type {
   DosageForm,
   DrugClassification,
@@ -423,6 +424,25 @@ export function MedicationFormModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const matchedReference = useMemo(() => {
+    const skuKey = ndcCode.trim().toLowerCase();
+    const nameKey = name.trim().toLowerCase();
+    if (!skuKey && !nameKey) return prefillReference ?? null;
+    return (
+      references.find(
+        (r) =>
+          (skuKey && r.skuCode.trim().toLowerCase() === skuKey) ||
+          (nameKey && r.brandName.trim().toLowerCase() === nameKey)
+      ) ?? null
+    );
+  }, [references, ndcCode, name, prefillReference]);
+
+  const resolvedImageUrl = matchedReference
+    ? matchedReference.isCustom
+      ? matchedReference.imageUrl || ''
+      : matchedReference.imageUrl || imageUrl || ''
+    : imageUrl || '';
+
   const referenceMatches = useMemo(() => {
     const q = refQuery.trim().toLowerCase();
     return references.filter((item) => {
@@ -546,7 +566,7 @@ export function MedicationFormModal({
         storageLocation: storageLocation.trim(),
         coldChain,
         supplierName: supplierName.trim() || resolvedManufacturer,
-        imageUrl,
+        imageUrl: resolvedImageUrl,
       });
       onClose();
     } catch (err) {
@@ -699,11 +719,34 @@ export function MedicationFormModal({
           )}
         </div>
 
-        <DrugImagePicker
-          imageUrl={imageUrl}
-          onChange={setImageUrl}
-          label="Drug Product Image (Optional)"
-        />
+        {/* Read-Only Drug Image Preview (Editable Only in Drug Reference) */}
+        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <DrugThumbnail
+              imageUrl={resolvedImageUrl}
+              alt={name || 'Drug reference image'}
+              size="lg"
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>Drug Product Image (Synced from Drug Reference)</span>
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                {resolvedImageUrl
+                  ? 'Photo auto-linked from Drug Reference. Updating it there updates all inventory & POS selling screens.'
+                  : 'No photo set in Drug Reference yet. Images can only be added or edited in the Drug Reference page.'}
+              </p>
+            </div>
+          </div>
+          <Link
+            to="/drug-reference"
+            onClick={onClose}
+            className="px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0 self-start sm:self-center"
+          >
+            Edit in Drug Reference
+          </Link>
+        </div>
 
         {/* Brand / Generic */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -1109,6 +1152,199 @@ export function MedicationFormModal({
           >
             {busy ? 'Saving...' : initial ? 'Save Changes' : 'Add Medication Batch'}
           </button>
+        </div>
+      </form>
+    </ModalShell>
+  );
+}
+
+export function QuickPriceModal({
+  medication,
+  onClose,
+  onSubmit,
+}: {
+  medication: Medication;
+  onClose: () => void;
+  onSubmit: (params: {
+    newPrice: number;
+    reason: string;
+    syncDrugReference: boolean;
+  }) => Promise<void>;
+}) {
+  const currentRetail = Number(
+    (medication.retailPrice ?? medication.unitCost * 1.5).toFixed(2)
+  );
+  const [newPrice, setNewPrice] = useState<number>(currentRetail);
+  const [reason, setReason] = useState('');
+  const [syncDrugReference, setSyncDrugReference] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const safeNewPrice = Number.isFinite(newPrice) ? Math.max(0, newPrice) : 0;
+  const diff = Number((safeNewPrice - currentRetail).toFixed(2));
+  const unitProfit = safeNewPrice - medication.unitCost;
+  const marginPct = calculateMarginPct(medication.unitCost, safeNewPrice);
+  const isLoss = safeNewPrice < medication.unitCost;
+
+  async function handleFormSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!Number.isFinite(newPrice) || newPrice < 0 || newPrice > 100000) {
+      setError('Enter a valid selling price between ₱0.00 and ₱100,000.00.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await onSubmit({
+        newPrice: Number(newPrice.toFixed(2)),
+        reason: reason.trim() || `Updated selling price for ${medication.name}`,
+        syncDrugReference,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update selling price.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ModalShell
+      title="Change Selling Price"
+      subtitle={`${medication.name} (${medication.ndcCode} · ${medication.batchNumber})`}
+      maxWidthClass="max-w-lg"
+      onClose={onClose}
+    >
+      <form onSubmit={handleFormSubmit} className="space-y-4">
+        {error && (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+            {error}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+          <div>
+            <span className="text-slate-500 block">Unit Acquisition Cost</span>
+            <span className="text-sm font-mono font-semibold text-slate-900 tabular-nums">
+              {formatCurrency(medication.unitCost)}
+            </span>
+          </div>
+          <div>
+            <span className="text-slate-500 block">Current Selling Price</span>
+            <span className="text-sm font-mono font-semibold text-slate-900 tabular-nums">
+              {formatCurrency(currentRetail)} ({calculateMarginPct(medication.unitCost, currentRetail)}%)
+            </span>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-slate-800 mb-1.5">
+            New Selling Price (₱ per {medication.unit})
+          </label>
+          <div className="relative">
+            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-mono text-slate-500">
+              ₱
+            </span>
+            <input
+              type="number"
+              min={0}
+              max={100000}
+              step="0.01"
+              required
+              autoFocus
+              value={newPrice}
+              onChange={(e) => setNewPrice(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 pl-8 pr-3.5 py-2.5 text-base font-mono font-semibold text-slate-900 tabular-nums focus:border-emerald-700 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+            <span className="text-[11px] text-slate-500 mr-1">Quick markup:</span>
+            {[20, 30, 40, 50].map((markup) => (
+              <button
+                key={markup}
+                type="button"
+                onClick={() =>
+                  setNewPrice(Number((medication.unitCost * (1 + markup / 100)).toFixed(2)))
+                }
+                className="px-2 py-1 text-[11px] font-mono text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded"
+              >
+                Cost +{markup}%
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div
+          className={`rounded-lg border px-3.5 py-2.5 flex items-center justify-between text-xs ${
+            isLoss
+              ? 'border-red-200 bg-red-50 text-red-800'
+              : 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+          }`}
+        >
+          <div>
+            <span className="font-medium block">
+              {isLoss ? 'Warning: Selling below cost' : 'Projected Profit & Margin'}
+            </span>
+            <span className="text-[11px] opacity-80">
+              {diff === 0
+                ? 'Unchanged from current price'
+                : `Price change: ${diff > 0 ? '+' : ''}${formatCurrency(diff)}`}
+            </span>
+          </div>
+          <span className="font-mono font-bold text-sm tabular-nums">
+            {unitProfit >= 0 ? '+' : ''}
+            {formatCurrency(unitProfit)} ({marginPct}%)
+          </span>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1">
+            Reason / Price Note (Optional)
+          </label>
+          <input
+            type="text"
+            maxLength={160}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g. Supplier cost update, retail promo, or markup adjustment"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+          />
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={syncDrugReference}
+            onChange={(e) => setSyncDrugReference(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
+          />
+          <span>Also update Drug Reference auto-fill default selling price</span>
+        </label>
+
+        <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200">
+          <Link
+            to="/pricing"
+            onClick={onClose}
+            className="text-xs font-medium text-emerald-700 hover:underline"
+          >
+            Open Bulk Price Manager →
+          </Link>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-sm font-medium text-slate-700 hover:text-slate-900 rounded-lg border border-slate-200"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busy || diff === 0}
+              className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+            >
+              {busy ? 'Updating...' : 'Save Selling Price'}
+            </button>
+          </div>
         </div>
       </form>
     </ModalShell>

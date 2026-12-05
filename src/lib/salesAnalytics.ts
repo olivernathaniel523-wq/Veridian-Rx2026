@@ -120,16 +120,19 @@ export function buildDrugImageLookup(
   const byNdc = new Map<string, string>();
   const byName = new Map<string, string>();
 
-  for (const r of references) {
-    if (r.imageUrl) {
-      if (r.skuCode) byNdc.set(r.skuCode.trim().toLowerCase(), r.imageUrl);
-      if (r.brandName) byName.set(r.brandName.trim().toLowerCase(), r.imageUrl);
-    }
-  }
   for (const m of medications) {
     if (m.imageUrl) {
       if (m.ndcCode) byNdc.set(m.ndcCode.trim().toLowerCase(), m.imageUrl);
       if (m.name) byName.set(m.name.trim().toLowerCase(), m.imageUrl);
+    }
+  }
+  for (const r of references) {
+    if (r.isCustom) {
+      if (r.skuCode) byNdc.set(r.skuCode.trim().toLowerCase(), r.imageUrl || '');
+      if (r.brandName) byName.set(r.brandName.trim().toLowerCase(), r.imageUrl || '');
+    } else if (r.imageUrl) {
+      if (r.skuCode) byNdc.set(r.skuCode.trim().toLowerCase(), r.imageUrl);
+      if (r.brandName) byName.set(r.brandName.trim().toLowerCase(), r.imageUrl);
     }
   }
 

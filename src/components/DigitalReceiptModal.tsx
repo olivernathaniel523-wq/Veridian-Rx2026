@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Award, CheckCircle2, Clock, Download, Receipt, X } from 'lucide-react';
+import { Award, CheckCircle2, Clock, Download, Receipt, ShieldCheck, X } from 'lucide-react';
 import { useBranding } from '../context/BrandingContext';
 import { useDrugReferences } from '../context/DrugReferenceContext';
 import { useInventory } from '../context/InventoryContext';
@@ -185,7 +185,13 @@ export function DigitalReceiptModal({
       ctx.font = '500 13px system-ui, sans-serif';
       ctx.fillText(`Checkout Date & Time: ${timestamp.fullLabel}`, 36, 170);
       ctx.fillText(`Cashier: ${receipt.sellerName}   ·   Payment: ${receipt.paymentMethod}`, 36, 192);
-      ctx.fillText(`Customer: ${receipt.customerRef}`, 36, 214);
+      ctx.fillText(
+        receipt.rxNumber
+          ? `Customer: ${receipt.customerRef}   ·   Verified Rx: ${receipt.rxNumber}`
+          : `Customer: ${receipt.customerRef}`,
+        36,
+        214
+      );
 
       ctx.strokeStyle = '#E2E8F0';
       ctx.beginPath();
@@ -332,6 +338,17 @@ export function DigitalReceiptModal({
                 {receipt.sellerName} · {receipt.paymentMethod}
               </span>
             </div>
+            {receipt.rxNumber && (
+              <div className="sm:col-span-2 pt-2 border-t border-slate-200 flex items-center justify-between gap-2">
+                <span className="text-slate-500 inline-flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Verified Prescription (Rx)</span>
+                </span>
+                <span className="font-mono font-semibold text-emerald-800">
+                  {receipt.rxNumber}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Itemized Products Sold */}

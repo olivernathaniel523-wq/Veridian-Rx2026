@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Pill, Trash2 } from 'lucide-react';
 import { compressDrugImageFile } from '../lib/imageUtils';
 
@@ -12,6 +12,10 @@ export function DrugThumbnail({
   size?: 'sm' | 'md' | 'lg';
 }) {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [imageUrl]);
 
   const dims =
     size === 'sm'

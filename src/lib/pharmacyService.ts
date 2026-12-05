@@ -8,6 +8,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import type { DrugReferenceItem } from './drugReference';
 import { sanitizeDrugImageUrl } from './imageUtils';
 import {
   calculateLoyaltyPoints,
@@ -24,6 +25,8 @@ import type {
   MedicationCategory,
   MovementType,
   PaymentMethod,
+  PrescriptionRecord,
+  PrescriptionStatus,
   RestockRequest,
   RestockStatus,
   RestockUrgency,
@@ -140,6 +143,280 @@ export async function deleteMedication(medId: string): Promise<void> {
   }
 }
 
+export function getUnstockedReferences(
+  existingMedications: Medication[],
+  references: DrugReferenceItem[]
+): DrugReferenceItem[] {
+  const existingSkus = new Set(
+    existingMedications.map((m) => m.ndcCode.trim().toLowerCase()).filter(Boolean)
+  );
+  const existingNames = new Set(
+    existingMedications.map((m) => m.name.trim().toLowerCase()).filter(Boolean)
+  );
+  const seenSkus = new Set<string>();
+  const seenNames = new Set<string>();
+
+  return references.filter((item) => {
+    const skuKey = item.skuCode.trim().toLowerCase();
+    const nameKey = item.brandName.trim().toLowerCase();
+    if (!skuKey || !nameKey) return false;
+    if (existingSkus.has(skuKey) || existingNames.has(nameKey)) return false;
+    if (seenSkus.has(skuKey) || seenNames.has(nameKey)) return false;
+    seenSkus.add(skuKey);
+    seenNames.add(nameKey);
+    return true;
+  });
+}
+
+export async function stockCatalogFromReferences(params: {
+  existingMedications: Medication[];
+  references: DrugReferenceItem[];
+  actorUid: string;
+}): Promise<{ addedCount: number }> {
+  const { existingMedications, references, actorUid } = params;
+  const toAdd = getUnstockedReferences(existingMedications, references);
+  if (toAdd.length === 0) {
+    return { addedCount: 0 };
+  }
+
+  const usedIds = new Set(existingMedications.map((m) => m.id));
+  const chunkSize = 200;
+
+  try {
+    for (let i = 0; i < toAdd.length; i += chunkSize) {
+      const chunk = toAdd.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+
+      chunk.forEach((item, offset) => {
+        const idx = i + offset;
+        const cleanSku = clampText(item.skuCode.replace(/[^a-zA-Z0-9-]/g, ''), 32);
+        let medId = sanitizeId(`med_${cleanSku.toLowerCase()}`);
+        if (usedIds.has(medId)) {
+          medId = sanitizeId(`med_${cleanSku.toLowerCase()}_${idx}`);
+        }
+        usedIds.add(medId);
+
+        const strengthText = item.strength.trim();
+        const fullGeneric =
+          strengthText &&
+          !item.genericName.toLowerCase().includes(strengthText.toLowerCase())
+            ? `${item.genericName} ${strengthText}`
+            : item.genericName;
+
+        const skuSegment = cleanSku.split('-')[1] || 'RX';
+        const batchNumber = clampText(
+          `B27-${skuSegment}-${String(10 + (idx % 89))}`,
+          40
+        );
+
+        const totalMonths = 2027 * 12 + 5 + ((idx * 2) % 17);
+        const expYear = Math.floor(totalMonths / 12);
+        const expMonth = String((totalMonths % 12) + 1).padStart(2, '0');
+        const expDay = String(10 + ((idx * 3) % 18)).padStart(2, '0');
+        const expiryDate = `${expYear}-${expMonth}-${expDay}`;
+
+        const rawQty =
+          Math.max(1, Math.round(item.boxes || 1)) *
+          Math.max(1, Math.round(item.banigPerBox || 1)) *
+          Math.max(1, Math.round(item.pcsPerBanig || 1));
+        const quantity = Math.max(1, Math.min(1000000, rawQty));
+        const manufacturer = clampText(
+          item.manufacturer && item.manufacturer.trim().length >= 2
+            ? item.manufacturer
+            : 'McKesson Pharmaceutical',
+          80
+        );
+        const storageLocation = clampText(
+          item.shelfLocation && item.shelfLocation.trim().length >= 2
+            ? item.shelfLocation
+            : 'Bay A-01',
+          60
+        );
+        const cleanImg = sanitizeDrugImageUrl(item.imageUrl);
+
+        batch.set(doc(db, 'medications', medId), {
+          id: medId,
+          name: clampText(item.brandName, 120),
+          genericName: clampText(fullGeneric, 120),
+          ndcCode: cleanSku,
+          classification: item.classification,
+          category: item.category,
+          dosageForm: item.dosageForm,
+          manufacturer,
+          batchNumber,
+          expiryDate,
+          quantity,
+          reorderThreshold: Math.max(
+            0,
+            Math.min(100000, Math.round(item.reorderThreshold))
+          ),
+          unit: clampText(item.unit || 'pcs', 24),
+          unitCost: Math.max(0, Math.min(100000, Number(item.unitCost.toFixed(2)))),
+          retailPrice: Math.max(
+            0,
+            Math.min(100000, Number(item.retailPrice.toFixed(2)))
+          ),
+          storageLocation,
+          coldChain: Boolean(item.coldChain),
+          supplierName: manufacturer,
+          ...(cleanImg ? { imageUrl: cleanImg } : {}),
+          updatedBy: actorUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+
+      await batch.commit();
+    }
+
+    return { addedCount: toAdd.length };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'medications/catalog-batch');
+  }
+}
+
+export interface RetailPriceUpdateItem {
+  medication: Medication;
+  newPrice: number;
+}
+
+export async function updateRetailPrices(params: {
+  updates: RetailPriceUpdateItem[];
+  reason: string;
+  syncDrugReference: boolean;
+  references: DrugReferenceItem[];
+  actorUid: string;
+  actorName: string;
+}): Promise<{ updatedCount: number; syncedRefCount: number }> {
+  const { updates, reason, syncDrugReference, references, actorUid, actorName } = params;
+  const cleanActorName = clampText(actorName || 'Administrator', 80);
+  const cleanReason = clampText(reason || 'Retail selling price update', 160);
+
+  const validChanges = updates
+    .map((entry) => {
+      const prevPrice = Number(
+        (entry.medication.retailPrice ?? entry.medication.unitCost * 1.5).toFixed(2)
+      );
+      const nextPrice = Math.max(0, Math.min(100000, Number(entry.newPrice.toFixed(2))));
+      return {
+        medication: entry.medication,
+        previousPrice: prevPrice,
+        newPrice: nextPrice,
+      };
+    })
+    .filter((entry) => Number.isFinite(entry.newPrice) && entry.newPrice !== entry.previousPrice);
+
+  if (validChanges.length === 0) {
+    return { updatedCount: 0, syncedRefCount: 0 };
+  }
+
+  const refBySku = new Map<string, DrugReferenceItem>();
+  const refByName = new Map<string, DrugReferenceItem>();
+  for (const r of references) {
+    if (r.skuCode) refBySku.set(r.skuCode.trim().toLowerCase(), r);
+    if (r.brandName) refByName.set(r.brandName.trim().toLowerCase(), r);
+  }
+
+  const syncedRefIds = new Set<string>();
+  const chunkSize = 110;
+
+  try {
+    for (let i = 0; i < validChanges.length; i += chunkSize) {
+      const chunk = validChanges.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+
+      for (const item of chunk) {
+        const med = item.medication;
+        batch.update(doc(db, 'medications', med.id), {
+          retailPrice: item.newPrice,
+          updatedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        });
+
+        const pcRef = doc(collection(db, 'priceChanges'));
+        const pcId = sanitizeId(pcRef.id);
+
+        let syncedThisItem = false;
+        if (syncDrugReference) {
+          const matchedRef =
+            refBySku.get(med.ndcCode.trim().toLowerCase()) ||
+            refByName.get(med.name.trim().toLowerCase());
+          if (matchedRef) {
+            syncedThisItem = true;
+            const refId = sanitizeId(matchedRef.id);
+            if (!syncedRefIds.has(refId)) {
+              syncedRefIds.add(refId);
+              if (matchedRef.isCustom) {
+                batch.update(doc(db, 'drugReferences', refId), {
+                  retailPrice: item.newPrice,
+                  createdBy: actorUid,
+                  updatedAt: serverTimestamp(),
+                });
+              } else {
+                const cleanImg = sanitizeDrugImageUrl(matchedRef.imageUrl);
+                batch.set(doc(db, 'drugReferences', refId), {
+                  id: refId,
+                  brandName: clampText(matchedRef.brandName, 120),
+                  genericName: clampText(matchedRef.genericName, 120),
+                  strength: clampText(matchedRef.strength, 40),
+                  skuCode: clampText(matchedRef.skuCode.replace(/[^a-zA-Z0-9-]/g, ''), 32),
+                  category: matchedRef.category,
+                  classification: matchedRef.classification,
+                  dosageForm: matchedRef.dosageForm,
+                  manufacturer: clampText(matchedRef.manufacturer, 80),
+                  shelfLocation: clampText(matchedRef.shelfLocation || 'Bay A-01', 60),
+                  boxes: Math.max(0, Math.min(10000, Math.round(matchedRef.boxes))),
+                  banigPerBox: Math.max(1, Math.min(500, Math.round(matchedRef.banigPerBox))),
+                  pcsPerBanig: Math.max(1, Math.min(500, Math.round(matchedRef.pcsPerBanig))),
+                  unit: clampText(matchedRef.unit || 'pcs', 24),
+                  unitCost: Math.max(0, Math.min(100000, Number(matchedRef.unitCost.toFixed(2)))),
+                  retailPrice: item.newPrice,
+                  reorderThreshold: Math.max(
+                    0,
+                    Math.min(100000, Math.round(matchedRef.reorderThreshold))
+                  ),
+                  coldChain: Boolean(matchedRef.coldChain),
+                  isVitamin: Boolean(matchedRef.isVitamin),
+                  tagsText: clampText(matchedRef.tags.join(', '), 200),
+                  ...(cleanImg ? { imageUrl: cleanImg } : {}),
+                  createdBy: actorUid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            }
+          }
+        }
+
+        batch.set(pcRef, {
+          id: pcId,
+          medicationId: med.id,
+          medicationName: clampText(med.name, 120),
+          ndcCode: clampText(med.ndcCode, 32),
+          batchNumber: clampText(med.batchNumber, 40),
+          unitCost: Math.max(0, Math.min(100000, Number(med.unitCost.toFixed(2)))),
+          previousPrice: item.previousPrice,
+          newPrice: item.newPrice,
+          reason: cleanReason,
+          syncedReference: syncedThisItem,
+          changedByUid: actorUid,
+          changedByName: cleanActorName,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+    }
+
+    return {
+      updatedCount: validChanges.length,
+      syncedRefCount: syncedRefIds.size,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'medications/retail-pricing');
+  }
+}
+
 export async function recordStockMovement(params: {
   medication: Medication;
   type: MovementType;
@@ -226,6 +503,7 @@ export async function completePosCheckout(params: {
   sellerRole: UserRole;
   loyaltyCard?: LoyaltyCard | null;
   redeemPoints?: number;
+  prescription?: PrescriptionRecord | null;
 }): Promise<PosCheckoutResult> {
   const {
     items,
@@ -236,12 +514,16 @@ export async function completePosCheckout(params: {
     sellerRole,
     loyaltyCard,
     redeemPoints = 0,
+    prescription,
   } = params;
   if (items.length === 0) {
     throw new Error('Add at least one medication to complete checkout.');
   }
   if (loyaltyCard && loyaltyCard.status !== 'active') {
     throw new Error('Selected loyalty card is inactive and cannot earn or redeem points.');
+  }
+  if (prescription && prescription.status !== 'verified') {
+    throw new Error(`Prescription ${prescription.rxNumber} must be verified by an Administrator before dispensing.`);
   }
 
   const now = new Date();
@@ -336,9 +618,18 @@ export async function completePosCheckout(params: {
     });
   }
 
+  if (prescription) {
+    batch.update(doc(db, 'prescriptions', prescription.id), {
+      status: 'dispensed',
+      updatedAt: serverTimestamp(),
+    });
+  }
+
   const resolvedCustomerRef = loyaltyCard
     ? clampText(`${loyaltyCard.fullName} (${loyaltyCard.cardNumber})`, 120)
-    : clampText(customerRef || 'Walk-in Customer', 120);
+    : prescription && (!customerRef || customerRef.trim() === 'Walk-in Customer')
+      ? clampText(`${prescription.patientName} (${prescription.rxNumber})`, 120)
+      : clampText(customerRef || 'Walk-in Customer', 120);
 
   let serializedLines = JSON.stringify(lineItems);
   if (serializedLines.length > 8000) {
@@ -366,6 +657,12 @@ export async function completePosCheckout(params: {
           loyaltyCardNumber: loyaltyCard.cardNumber,
           pointsEarned,
           pointsRedeemed: safePointsRedeemed,
+        }
+      : {}),
+    ...(prescription
+      ? {
+          prescriptionId: prescription.id,
+          rxNumber: prescription.rxNumber,
         }
       : {}),
   };
@@ -493,6 +790,134 @@ export async function toggleLoyaltyCardStatus(card: LoyaltyCard): Promise<void> 
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `loyaltyCards/${card.id}`);
+  }
+}
+
+export interface PrescriptionInput {
+  rxNumber: string;
+  patientName: string;
+  patientAgeOrDob: string;
+  prescriberName: string;
+  prcLicenseNo: string;
+  clinicOrHospital: string;
+  prescribedDate: string;
+  medicationSummary: string;
+  linkedMedicationId: string;
+  rxImageUrl?: string;
+  notes: string;
+}
+
+export async function createPrescription(params: {
+  input: PrescriptionInput;
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+  autoVerify?: boolean;
+}): Promise<PrescriptionRecord> {
+  const { input, actorUid, actorName, actorRole, autoVerify = false } = params;
+  const rxNumber = clampText(input.rxNumber, 40);
+  const patientName = clampText(input.patientName, 100);
+  const patientAgeOrDob = clampText(input.patientAgeOrDob, 30);
+  const prescriberName = clampText(input.prescriberName, 100);
+  const prcLicenseNo = clampText(input.prcLicenseNo, 40);
+  const clinicOrHospital = clampText(input.clinicOrHospital, 120);
+  const prescribedDate = clampText(input.prescribedDate, 10);
+  const medicationSummary = clampText(input.medicationSummary, 240);
+  const linkedMedicationId = input.linkedMedicationId
+    ? sanitizeId(input.linkedMedicationId)
+    : '';
+  const notes = clampText(input.notes, 240);
+  const cleanImageUrl = sanitizeDrugImageUrl(input.rxImageUrl);
+
+  if (rxNumber.length < 3) {
+    throw new Error('Rx Number must be at least 3 characters.');
+  }
+  if (patientName.length < 2) {
+    throw new Error('Patient name must be at least 2 characters.');
+  }
+  if (prescriberName.length < 2) {
+    throw new Error('Prescriber (Doctor) name must be at least 2 characters.');
+  }
+  if (prcLicenseNo.length < 3) {
+    throw new Error('PRC / PTR License number must be at least 3 characters.');
+  }
+  if (!EXPIRY_DATE_PATTERN.test(prescribedDate)) {
+    throw new Error('Prescribed date must use YYYY-MM-DD format.');
+  }
+  if (medicationSummary.length < 2) {
+    throw new Error('Prescribed medication & dosage summary is required.');
+  }
+
+  const rxRef = doc(collection(db, 'prescriptions'));
+  const rxId = sanitizeId(rxRef.id);
+  const isVerifiedNow = actorRole === 'admin' && autoVerify;
+  const cleanActorName = clampText(actorName || 'Pharmacy Staff', 80);
+
+  const payload = {
+    id: rxId,
+    rxNumber,
+    patientName,
+    patientAgeOrDob,
+    prescriberName,
+    prcLicenseNo,
+    clinicOrHospital,
+    prescribedDate,
+    medicationSummary,
+    linkedMedicationId,
+    ...(cleanImageUrl ? { rxImageUrl: cleanImageUrl } : {}),
+    notes,
+    status: (isVerifiedNow ? 'verified' : 'pending') as PrescriptionStatus,
+    submittedByUid: actorUid,
+    submittedByName: cleanActorName,
+    submittedByRole: actorRole,
+    verifiedByUid: isVerifiedNow ? actorUid : '',
+    verifiedByName: isVerifiedNow ? cleanActorName : '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(rxRef, payload);
+    return {
+      ...payload,
+      createdAt: undefined,
+      updatedAt: undefined,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `prescriptions/${rxId}`);
+  }
+}
+
+export async function reviewPrescription(params: {
+  prescription: PrescriptionRecord;
+  status: PrescriptionStatus;
+  reviewerUid: string;
+  reviewerName: string;
+  notes?: string;
+}): Promise<void> {
+  const cleanId = sanitizeId(params.prescription.id);
+  try {
+    await updateDoc(doc(db, 'prescriptions', cleanId), {
+      status: params.status,
+      verifiedByUid: params.status === 'pending' ? '' : params.reviewerUid,
+      verifiedByName:
+        params.status === 'pending'
+          ? ''
+          : clampText(params.reviewerName || 'Lead Pharmacist', 80),
+      notes: clampText(params.notes ?? params.prescription.notes, 240),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `prescriptions/${cleanId}`);
+  }
+}
+
+export async function deletePrescription(rxId: string): Promise<void> {
+  const cleanId = sanitizeId(rxId);
+  try {
+    await deleteDoc(doc(db, 'prescriptions', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `prescriptions/${cleanId}`);
   }
 }
 

@@ -14,8 +14,10 @@ import { LoyaltyCardsPage } from './pages/LoyaltyCardsPage';
 import { MovementsPage } from './pages/MovementsPage';
 import { PharmacySettingsPage } from './pages/PharmacySettingsPage';
 import { PosCheckoutPage } from './pages/PosCheckoutPage';
+import { PrescriptionsPage } from './pages/PrescriptionsPage';
 import { ProfileSecurityPage } from './pages/ProfileSecurityPage';
 import { ProfitTrendsPage } from './pages/ProfitTrendsPage';
+import { RetailPricePage } from './pages/RetailPricePage';
 import { ShiftSalesPage } from './pages/ShiftSalesPage';
 import { SignUpPage } from './pages/SignUpPage';
 import { StaffAccessPage } from './pages/StaffAccessPage';
@@ -78,9 +80,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <InventoryProvider>
-      <DrugReferenceProvider>{children}</DrugReferenceProvider>
-    </InventoryProvider>
+    <DrugReferenceProvider>
+      <InventoryProvider>{children}</InventoryProvider>
+    </DrugReferenceProvider>
   );
 }
 
@@ -106,6 +108,14 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <RoleHome />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/pricing"
+                element={
+                  <ProtectedRoute>
+                    <RetailPricePage />
                   </ProtectedRoute>
                 }
               />
@@ -158,10 +168,26 @@ export default function App() {
                 }
               />
               <Route
+                path="/prescriptions"
+                element={
+                  <ProtectedRoute>
+                    <PrescriptionsPage panelMode="admin" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/pos"
                 element={
                   <ProtectedRoute>
                     <PosCheckoutPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/rx-verification"
+                element={
+                  <ProtectedRoute>
+                    <PrescriptionsPage panelMode="seller" />
                   </ProtectedRoute>
                 }
               />

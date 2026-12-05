@@ -1,8 +1,10 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
+import { useDrugReferences } from './DrugReferenceContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { isExpired, isExpiringSoon } from '../lib/validation';
+import type { DrugReferenceItem } from '../lib/drugReference';
 import type { Medication } from '../types/pharmacy';
 
 interface InventoryContextValue {
@@ -19,7 +21,8 @@ const InventoryContext = createContext<InventoryContextValue | null>(null);
 
 export function InventoryProvider({ children }: { children: React.ReactNode }) {
   const { authReady, firebaseUser, profile, isAdmin } = useAuth();
-  const [medications, setMedications] = useState<Medication[]>([]);
+  const { references } = useDrugReferences();
+  const [rawMedications, setRawMedications] = useState<Medication[]>([]);
   const [loading, setLoading] = useState(true);
 
   const canSubscribe = Boolean(
@@ -31,7 +34,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!canSubscribe) {
-      setMedications([]);
+      setRawMedications([]);
       setLoading(false);
       return;
     }
@@ -40,12 +43,12 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     const medsQuery = query(
       collection(db, 'medications'),
       orderBy('name', 'asc'),
-      limit(150)
+      limit(300)
     );
     const unsub = onSnapshot(
       medsQuery,
       (snap) => {
-        setMedications(snap.docs.map((d) => d.data() as Medication));
+        setRawMedications(snap.docs.map((d) => d.data() as Medication));
         setLoading(false);
       },
       (error) => {
@@ -55,6 +58,30 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     );
     return unsub;
   }, [canSubscribe]);
+
+  const medications = useMemo(() => {
+    const bySku = new Map<string, DrugReferenceItem>();
+    const byName = new Map<string, DrugReferenceItem>();
+    for (const refItem of references) {
+      if (refItem.skuCode) bySku.set(refItem.skuCode.trim().toLowerCase(), refItem);
+      if (refItem.brandName) byName.set(refItem.brandName.trim().toLowerCase(), refItem);
+    }
+
+    return rawMedications.map((med) => {
+      const refMatch =
+        bySku.get(med.ndcCode.trim().toLowerCase()) ||
+        byName.get(med.name.trim().toLowerCase());
+      if (!refMatch) return med;
+      const resolvedImage = refMatch.isCustom
+        ? refMatch.imageUrl || ''
+        : refMatch.imageUrl || med.imageUrl || '';
+      if (resolvedImage === (med.imageUrl || '')) return med;
+      return {
+        ...med,
+        imageUrl: resolvedImage,
+      };
+    });
+  }, [rawMedications, references]);
 
   const value = useMemo<InventoryContextValue>(() => {
     const expiredMeds = medications.filter((m) => isExpired(m.expiryDate));

@@ -1,25 +1,38 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Building2,
+  PackagePlus,
   Pencil,
   Plus,
+  QrCode,
   Search,
+  Tag,
   Trash2,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { DrugThumbnail } from '../components/DrugThumbnail';
 import {
   MedicationFormModal,
+  QuickPriceModal,
   StockAdjustModal,
 } from '../components/InventoryModals';
+import {
+  MedicineQrModal,
+  MedicineQrScannerModal,
+} from '../components/MedicineQrModal';
 import { useAuth } from '../context/AuthContext';
+import { useDrugReferences } from '../context/DrugReferenceContext';
 import { useInventory } from '../context/InventoryContext';
 import {
   createMedication,
   deleteMedication,
+  getUnstockedReferences,
   recordStockMovement,
   seedSampleFormulary,
+  stockCatalogFromReferences,
   updateMedication,
+  updateRetailPrices,
 } from '../lib/pharmacyService';
 import {
   calculateMarginPct,
@@ -41,6 +54,7 @@ export function InventoryPage() {
   const { firebaseUser } = useAuth();
   const { medications, loading, expiredMeds, expiring30Meds, lowStockMeds } =
     useInventory();
+  const { references } = useDrugReferences();
 
   const [viewMode, setViewMode] = useState<ViewMode>('batches');
   const [search, setSearch] = useState('');
@@ -51,12 +65,21 @@ export function InventoryPage() {
 
   const [adjustTarget, setAdjustTarget] = useState<Medication | null>(null);
   const [editTarget, setEditTarget] = useState<Medication | null>(null);
+  const [priceTarget, setPriceTarget] = useState<Medication | null>(null);
+  const [qrTarget, setQrTarget] = useState<Medication | null>(null);
+  const [showQrScanner, setShowQrScanner] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [stockingCatalog, setStockingCatalog] = useState(false);
   const [busyQuickId, setBusyQuickId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const uid = firebaseUser?.uid;
+
+  const unstockedRefs = useMemo(
+    () => getUnstockedReferences(medications, references),
+    [medications, references]
+  );
 
   const manufacturers = useMemo(() => {
     const set = new Set<string>();
@@ -181,6 +204,25 @@ export function InventoryPage() {
     }
   }
 
+  async function handleStockFullCatalog() {
+    if (!uid || unstockedRefs.length === 0) return;
+    setStockingCatalog(true);
+    try {
+      const res = await stockCatalogFromReferences({
+        existingMedications: medications,
+        references,
+        actorUid: uid,
+      });
+      if (res.addedCount > 0) {
+        notify(`Added ${res.addedCount} pharmacy items ready to sell in POS.`);
+      } else {
+        notify('All catalog items are already stocked in inventory.');
+      }
+    } finally {
+      setStockingCatalog(false);
+    }
+  }
+
   function renderMedicationRow(med: Medication) {
     const status = getStockStatus(med.quantity, med.reorderThreshold);
     const daysLeft = getDaysUntilExpiry(med.expiryDate);
@@ -241,8 +283,16 @@ export function InventoryPage() {
           </div>
         </td>
         <td className="py-3.5 px-4 text-right font-mono tabular-nums">
-          <div className="text-sm font-medium text-slate-900">
-            {formatCurrency(med.unitCost)} / {formatCurrency(retail)}
+          <div className="text-sm font-medium text-slate-900 inline-flex items-center justify-end gap-1.5">
+            <span>{formatCurrency(med.unitCost)} /</span>
+            <button
+              type="button"
+              onClick={() => setPriceTarget(med)}
+              className="text-emerald-700 hover:text-emerald-900 underline decoration-dotted underline-offset-4 font-semibold"
+              title="Change selling price"
+            >
+              {formatCurrency(retail)}
+            </button>
           </div>
           <div className="text-xs font-sans font-medium text-emerald-700 mt-0.5">
             {margin}% margin
@@ -284,6 +334,24 @@ export function InventoryPage() {
               title="Custom restock or write-off"
             >
               Adjust
+            </button>
+            <button
+              type="button"
+              onClick={() => setQrTarget(med)}
+              aria-label={`QR Code for ${med.name}`}
+              title="View & Download Medicine QR Label"
+              className="p-1.5 text-emerald-700 hover:text-emerald-900 rounded-md hover:bg-emerald-50"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setPriceTarget(med)}
+              aria-label={`Change selling price for ${med.name}`}
+              title="Change Selling Price"
+              className="p-1.5 text-emerald-700 hover:text-emerald-900 rounded-md hover:bg-emerald-50"
+            >
+              <Tag className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -348,14 +416,46 @@ export function InventoryPage() {
             Add products, monitor live stock deductions from Seller POS, and manage expiring batches.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAddModal(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4 shrink-0" />
-          <span>Add Medicine</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {unstockedRefs.length > 0 && (
+            <button
+              type="button"
+              disabled={stockingCatalog}
+              onClick={() => void handleStockFullCatalog()}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <PackagePlus className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>
+                {stockingCatalog
+                  ? 'Stocking Catalog...'
+                  : `Stock Catalog (+${unstockedRefs.length} Items)`}
+              </span>
+            </button>
+          )}
+          <Link
+            to="/pricing"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Tag className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>Manage Retail Prices</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setShowQrScanner(true)}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <QrCode className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>Scan Medicine QR</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Add Medicine</span>
+          </button>
+        </div>
       </div>
 
       {/* 4-Column KPI Strip */}
@@ -543,8 +643,18 @@ export function InventoryPage() {
               <div className="flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
+                  disabled={stockingCatalog || unstockedRefs.length === 0}
+                  onClick={() => void handleStockFullCatalog()}
+                  className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60"
+                >
+                  {stockingCatalog
+                    ? 'Stocking Catalog...'
+                    : `Stock Full Catalog (${unstockedRefs.length} Items)`}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowAddModal(true)}
-                  className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg"
                 >
                   Add First Medicine
                 </button>
@@ -640,6 +750,50 @@ export function InventoryPage() {
               notify(`Added ${data.name} to inventory.`);
             }
           }}
+        />
+      )}
+
+      {priceTarget && uid && (
+        <QuickPriceModal
+          medication={priceTarget}
+          onClose={() => setPriceTarget(null)}
+          onSubmit={async ({ newPrice, reason, syncDrugReference }) => {
+            const res = await updateRetailPrices({
+              updates: [{ medication: priceTarget, newPrice }],
+              reason,
+              syncDrugReference,
+              references,
+              actorUid: uid,
+              actorName: firebaseUser?.displayName || 'Administrator',
+            });
+            notify(
+              `Updated selling price for ${priceTarget.name} to ${formatCurrency(newPrice)}${
+                res.syncedRefCount > 0 ? ' and synced Drug Reference.' : '.'
+              }`
+            );
+          }}
+        />
+      )}
+
+      {qrTarget && (
+        <MedicineQrModal
+          medication={qrTarget}
+          onClose={() => setQrTarget(null)}
+        />
+      )}
+
+      {showQrScanner && (
+        <MedicineQrScannerModal
+          medications={medications}
+          title="Scan Medicine Batch QR"
+          subtitle="Scan a medicine QR code via camera or scanner to adjust stock or inspect its batch."
+          actionLabel="Adjust Stock"
+          onSelectMedication={(med) => {
+            setSearch(med.batchNumber);
+            setAdjustTarget(med);
+            notify(`Matched ${med.name} (${med.batchNumber}) via Medicine QR.`);
+          }}
+          onClose={() => setShowQrScanner(false)}
         />
       )}
     </AppShell>

@@ -110,6 +110,8 @@ export interface SaleReceipt {
   loyaltyCardNumber?: string;
   pointsEarned?: number;
   pointsRedeemed?: number;
+  prescriptionId?: string;
+  rxNumber?: string;
   createdAt?: Timestamp;
 }
 
@@ -163,4 +165,45 @@ export interface Supplier {
   status: 'active' | 'inactive';
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export type PrescriptionStatus = 'pending' | 'verified' | 'dispensed' | 'rejected';
+
+export interface PrescriptionRecord {
+  id: string;
+  rxNumber: string;
+  patientName: string;
+  patientAgeOrDob: string;
+  prescriberName: string;
+  prcLicenseNo: string;
+  clinicOrHospital: string;
+  prescribedDate: string; // YYYY-MM-DD
+  medicationSummary: string;
+  linkedMedicationId: string;
+  rxImageUrl?: string;
+  notes: string;
+  status: PrescriptionStatus;
+  submittedByUid: string;
+  submittedByName: string;
+  submittedByRole: UserRole;
+  verifiedByUid: string;
+  verifiedByName: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface PriceChangeLog {
+  id: string;
+  medicationId: string;
+  medicationName: string;
+  ndcCode: string;
+  batchNumber: string;
+  unitCost: number;
+  previousPrice: number;
+  newPrice: number;
+  reason: string;
+  syncedReference: boolean;
+  changedByUid: string;
+  changedByName: string;
+  createdAt?: Timestamp;
 }

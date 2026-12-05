@@ -3,13 +3,13 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
-  updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -78,7 +78,7 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
     const q = query(
       collection(db, 'drugReferences'),
       orderBy('brandName', 'asc'),
-      limit(250)
+      limit(300)
     );
 
     const unsub = onSnapshot(
@@ -136,6 +136,30 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
     return [...customReferences, ...builtIns];
   }, [customReferences]);
 
+  async function syncMedicationImages(
+    batch: ReturnType<typeof writeBatch>,
+    uid: string,
+    skuCode: string,
+    brandName: string,
+    cleanImageUrl: string
+  ) {
+    const skuKey = skuCode.trim().toLowerCase();
+    const brandKey = brandName.trim().toLowerCase();
+    const medsSnap = await getDocs(query(collection(db, 'medications'), limit(300)));
+    for (const medDoc of medsSnap.docs) {
+      const data = medDoc.data() as Record<string, unknown>;
+      const medSku = String(data.ndcCode ?? '').trim().toLowerCase();
+      const medName = String(data.name ?? '').trim().toLowerCase();
+      if ((skuKey && medSku === skuKey) || (brandKey && medName === brandKey)) {
+        batch.update(medDoc.ref, {
+          imageUrl: cleanImageUrl,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  }
+
   async function addReference(input: DrugReferenceInput, customId?: string) {
     const uid = firebaseUser?.uid;
     if (!uid) throw new Error('Authentication required.');
@@ -143,12 +167,14 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
     const ref = doc(collection(db, 'drugReferences'));
     const refId = sanitizeId(customId || ref.id);
     const cleanImageUrl = sanitizeDrugImageUrl(input.imageUrl);
+    const cleanSku = clampText(input.skuCode.replace(/[^a-zA-Z0-9-]/g, ''), 32);
+    const cleanBrand = clampText(input.brandName, 120);
     const payload = {
       id: refId,
-      brandName: clampText(input.brandName, 120),
+      brandName: cleanBrand,
       genericName: clampText(input.genericName, 120),
       strength: clampText(input.strength, 40),
-      skuCode: clampText(input.skuCode.replace(/[^a-zA-Z0-9-]/g, ''), 32),
+      skuCode: cleanSku,
       category: input.category,
       classification: input.classification,
       dosageForm: input.dosageForm,
@@ -171,7 +197,10 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
     };
 
     try {
-      await setDoc(doc(db, 'drugReferences', refId), payload);
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'drugReferences', refId), payload);
+      await syncMedicationImages(batch, uid, cleanSku, cleanBrand, cleanImageUrl);
+      await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `drugReferences/${refId}`);
     }
@@ -182,13 +211,16 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
     if (!uid) throw new Error('Authentication required.');
     const cleanId = sanitizeId(id);
     const cleanImageUrl = sanitizeDrugImageUrl(input.imageUrl);
+    const cleanSku = clampText(input.skuCode.replace(/[^a-zA-Z0-9-]/g, ''), 32);
+    const cleanBrand = clampText(input.brandName, 120);
 
     try {
-      await updateDoc(doc(db, 'drugReferences', cleanId), {
-        brandName: clampText(input.brandName, 120),
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'drugReferences', cleanId), {
+        brandName: cleanBrand,
         genericName: clampText(input.genericName, 120),
         strength: clampText(input.strength, 40),
-        skuCode: clampText(input.skuCode.replace(/[^a-zA-Z0-9-]/g, ''), 32),
+        skuCode: cleanSku,
         category: input.category,
         classification: input.classification,
         dosageForm: input.dosageForm,
@@ -208,6 +240,8 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
         createdBy: uid,
         updatedAt: serverTimestamp(),
       });
+      await syncMedicationImages(batch, uid, cleanSku, cleanBrand, cleanImageUrl);
+      await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `drugReferences/${cleanId}`);
     }

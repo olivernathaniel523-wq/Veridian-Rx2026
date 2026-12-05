@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AppShell } from '../components/AppShell';
+import { DrugThumbnail } from '../components/DrugThumbnail';
 import { useAuth } from '../context/AuthContext';
 import { useInventory } from '../context/InventoryContext';
 import { recordStockMovement } from '../lib/pharmacyService';
@@ -120,8 +121,13 @@ export function ExpiryMonitorPage() {
                       return (
                         <tr key={med.id} className="hover:bg-slate-50/70">
                           <td className="py-3 px-4">
-                            <div className="font-medium text-slate-900">{med.name}</div>
-                            <div className="text-xs text-slate-500">{med.ndcCode}</div>
+                            <div className="flex items-center gap-2.5">
+                              <DrugThumbnail imageUrl={med.imageUrl} alt={med.name} size="sm" />
+                              <div className="min-w-0">
+                                <div className="font-medium text-slate-900">{med.name}</div>
+                                <div className="text-xs text-slate-500">{med.ndcCode}</div>
+                              </div>
+                            </div>
                           </td>
                           <td className="py-3 px-4 text-xs text-slate-600 font-mono">
                             {med.batchNumber} · {med.storageLocation}
@@ -191,8 +197,13 @@ export function ExpiryMonitorPage() {
                     {lowStockMeds.map((med) => (
                       <tr key={med.id} className="hover:bg-slate-50/70">
                         <td className="py-3 px-4">
-                          <div className="font-medium text-slate-900">{med.name}</div>
-                          <div className="text-xs font-mono text-slate-500">{med.ndcCode}</div>
+                          <div className="flex items-center gap-2.5">
+                            <DrugThumbnail imageUrl={med.imageUrl} alt={med.name} size="sm" />
+                            <div className="min-w-0">
+                              <div className="font-medium text-slate-900">{med.name}</div>
+                              <div className="text-xs font-mono text-slate-500">{med.ndcCode}</div>
+                            </div>
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-600">
                           {med.supplierName}

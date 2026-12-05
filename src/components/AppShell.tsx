@@ -7,12 +7,14 @@ import {
   Boxes,
   CalendarClock,
   ClipboardList,
+  FileCheck2,
   LogOut,
   Menu,
   QrCode,
   Receipt,
   Settings,
   ShoppingBag,
+  Tag,
   TrendingUp,
   UserCircle,
   Users,
@@ -57,7 +59,9 @@ export function AppShell({
 
   const adminNavItems = [
     { to: '/', label: 'Inventory & Stock', icon: Boxes },
+    { to: '/pricing', label: 'Retail Pricing', icon: Tag },
     { to: '/drug-reference', label: 'Drug Reference', icon: BookOpen },
+    { to: '/prescriptions', label: 'Prescription Verification', icon: FileCheck2 },
     {
       to: '/expiry',
       label: 'Expiry Monitor',
@@ -76,6 +80,11 @@ export function AppShell({
       to: adminMode ? '/pos' : '/',
       label: 'POS Checkout',
       icon: ShoppingBag,
+    },
+    {
+      to: '/rx-verification',
+      label: 'Prescription Verification',
+      icon: FileCheck2,
     },
     {
       to: '/loyalty',

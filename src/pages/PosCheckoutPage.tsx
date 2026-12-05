@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   collection,
   limit,
@@ -12,12 +12,14 @@ import {
   Award,
   Calculator,
   CheckCircle2,
+  FileCheck2,
   Minus,
   PackagePlus,
   Plus,
   QrCode,
   Receipt,
   Search,
+  ShieldCheck,
   ShoppingBag,
   Trash2,
   UserPlus,
@@ -29,14 +31,23 @@ import { DrugThumbnail } from '../components/DrugThumbnail';
 import { RestockRequestModal } from '../components/InventoryModals';
 import { DigitalLoyaltyCardModal } from '../components/LoyaltyCardVisual';
 import { LoyaltyRegistrationModal } from '../components/LoyaltyRegistrationModal';
+import {
+  MedicineQrModal,
+  MedicineQrScannerModal,
+} from '../components/MedicineQrModal';
+import { PrescriptionFormModal } from '../components/PrescriptionModals';
 import { QrScannerModal } from '../components/QrScannerModal';
 import { useAuth } from '../context/AuthContext';
+import { useDrugReferences } from '../context/DrugReferenceContext';
 import { useInventory } from '../context/InventoryContext';
 import { db } from '../lib/firebase';
 import {
   completePosCheckout,
   createLoyaltyCard,
+  createPrescription,
   createRestockRequest,
+  getUnstockedReferences,
+  stockCatalogFromReferences,
   type PosCheckoutResult,
 } from '../lib/pharmacyService';
 import {
@@ -46,9 +57,15 @@ import {
   formatPoints,
   getDaysUntilExpiry,
   isExpired,
+  MEDICATION_CATEGORIES,
   PAYMENT_METHODS,
 } from '../lib/validation';
-import type { LoyaltyCard, Medication, PaymentMethod } from '../types/pharmacy';
+import type {
+  LoyaltyCard,
+  Medication,
+  PaymentMethod,
+  PrescriptionRecord,
+} from '../types/pharmacy';
 
 interface CartLine {
   medication: Medication;
@@ -58,9 +75,12 @@ interface CartLine {
 export function PosCheckoutPage() {
   const { authReady, firebaseUser, profile, effectiveRole, isAdmin } = useAuth();
   const { medications, loading } = useInventory();
+  const { references } = useDrugReferences();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('All');
   const [clsFilter, setClsFilter] = useState('All');
   const [cart, setCart] = useState<Record<string, CartLine>>({});
   const [customerRef, setCustomerRef] = useState('Walk-in Customer');
@@ -72,11 +92,20 @@ export function PosCheckoutPage() {
   const [calcAmountInput, setCalcAmountInput] = useState('');
   const [redeemPointsInput, setRedeemPointsInput] = useState(0);
 
+  const [prescriptions, setPrescriptions] = useState<PrescriptionRecord[]>([]);
+  const [selectedRxId, setSelectedRxId] = useState<string | null>(null);
+  const [rxSearch, setRxSearch] = useState('');
+  const [showRxModal, setShowRxModal] = useState(false);
+
   const [showScannerModal, setShowScannerModal] = useState(false);
+  const [showMedQrScanner, setShowMedQrScanner] = useState(false);
+  const [qrTargetMed, setQrTargetMed] = useState<Medication | null>(null);
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [previewNewCard, setPreviewNewCard] = useState<LoyaltyCard | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
+  const [stockingCatalog, setStockingCatalog] = useState(false);
+  const [stockFeedback, setStockFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastCheckout, setLastCheckout] = useState<PosCheckoutResult | null>(null);
   const [viewReceiptModal, setViewReceiptModal] = useState<PosCheckoutResult | null>(null);
@@ -117,27 +146,106 @@ export function PosCheckoutPage() {
     return unsub;
   }, [authReady, uid]);
 
+  useEffect(() => {
+    if (!authReady || !uid) return;
+    const q = query(
+      collection(db, 'prescriptions'),
+      orderBy('createdAt', 'desc'),
+      limit(150)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => setPrescriptions(snap.docs.map((d) => d.data() as PrescriptionRecord)),
+      () => setPrescriptions([])
+    );
+    return unsub;
+  }, [authReady, uid]);
+
+  useEffect(() => {
+    const state = location.state as { prefillRxId?: string } | null;
+    if (state?.prefillRxId) {
+      setSelectedRxId(state.prefillRxId);
+    }
+  }, [location.state]);
+
   const selectedCard = useMemo(
     () => loyaltyCards.find((c) => c.id === selectedCardId) ?? null,
     [loyaltyCards, selectedCardId]
+  );
+
+  const verifiedPrescriptions = useMemo(
+    () => prescriptions.filter((rx) => rx.status === 'verified'),
+    [prescriptions]
+  );
+
+  const pendingRxCount = useMemo(
+    () => prescriptions.filter((rx) => rx.status === 'pending').length,
+    [prescriptions]
+  );
+
+  const selectedRx = useMemo(
+    () => verifiedPrescriptions.find((rx) => rx.id === selectedRxId) ?? null,
+    [verifiedPrescriptions, selectedRxId]
+  );
+
+  const matchingVerifiedRx = useMemo(() => {
+    const q = rxSearch.trim().toLowerCase();
+    if (!q) return verifiedPrescriptions.slice(0, 4);
+    return verifiedPrescriptions
+      .filter(
+        (rx) =>
+          rx.rxNumber.toLowerCase().includes(q) ||
+          rx.patientName.toLowerCase().includes(q) ||
+          rx.prescriberName.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [verifiedPrescriptions, rxSearch]);
+
+  const unstockedRefsCount = useMemo(
+    () => getUnstockedReferences(medications, references).length,
+    [medications, references]
   );
 
   const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase();
     return medications.filter((m) => {
       const cls = m.classification || 'Branded (Rx)';
+      if (categoryFilter !== 'All' && m.category !== categoryFilter) return false;
       if (clsFilter !== 'All' && cls !== clsFilter) return false;
       if (!q) return true;
       return (
         m.name.toLowerCase().includes(q) ||
         m.genericName.toLowerCase().includes(q) ||
         m.ndcCode.toLowerCase().includes(q) ||
-        m.batchNumber.toLowerCase().includes(q)
+        m.batchNumber.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q)
       );
     });
-  }, [medications, search, clsFilter]);
+  }, [medications, search, categoryFilter, clsFilter]);
 
-  const cartItems = useMemo(() => Object.values(cart), [cart]);
+  const cartItems = useMemo(() => {
+    const medMap = new Map(medications.map((m) => [m.id, m]));
+    return Object.values(cart).map((line) => ({
+      medication: medMap.get(line.medication.id) ?? line.medication,
+      qty: line.qty,
+    }));
+  }, [cart, medications]);
+
+  const hasRxItems = useMemo(
+    () =>
+      cartItems.some(
+        (line) => (line.medication.classification || 'Branded (Rx)') === 'Branded (Rx)'
+      ),
+    [cartItems]
+  );
+
+  const firstRxItem = useMemo(
+    () =>
+      cartItems.find(
+        (line) => (line.medication.classification || 'Branded (Rx)') === 'Branded (Rx)'
+      )?.medication ?? null,
+    [cartItems]
+  );
 
   const cartTotals = useMemo(() => {
     let units = 0;
@@ -192,6 +300,7 @@ export function PosCheckoutPage() {
   }
 
   function updateCartQty(medId: string, qty: number) {
+    const liveMed = medications.find((m) => m.id === medId);
     setCart((prev) => {
       const line = prev[medId];
       if (!line) return prev;
@@ -200,11 +309,12 @@ export function PosCheckoutPage() {
         delete copy[medId];
         return copy;
       }
+      const maxStock = liveMed ? liveMed.quantity : line.medication.quantity;
       return {
         ...prev,
         [medId]: {
-          ...line,
-          qty: Math.min(line.medication.quantity, qty),
+          medication: liveMed ?? line.medication,
+          qty: Math.min(maxStock, qty),
         },
       };
     });
@@ -212,6 +322,12 @@ export function PosCheckoutPage() {
 
   async function handleCheckout() {
     if (!uid || cartItems.length === 0) return;
+    if (hasRxItems && !selectedRx) {
+      setErrorMsg(
+        'Prescription verification required: attach a verified Rx before dispensing Branded (Rx) medications.'
+      );
+      return;
+    }
     setErrorMsg(null);
     setSubmitting(true);
     try {
@@ -224,18 +340,42 @@ export function PosCheckoutPage() {
         sellerRole: effectiveRole,
         loyaltyCard: selectedCard,
         redeemPoints: appliedRedeemPoints,
+        prescription: selectedRx,
       });
       setCart({});
       setCustomerRef('Walk-in Customer');
       setSelectedCardId(null);
       setMemberSearch('');
       setRedeemPointsInput(0);
+      setSelectedRxId(null);
+      setRxSearch('');
       setLastCheckout(result);
       setViewReceiptModal(result);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to complete checkout.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleStockPosCatalog() {
+    if (!uid || !adminMode || unstockedRefsCount === 0) return;
+    setErrorMsg(null);
+    setStockingCatalog(true);
+    try {
+      const res = await stockCatalogFromReferences({
+        existingMedications: medications,
+        references,
+        actorUid: uid,
+      });
+      if (res.addedCount > 0) {
+        setStockFeedback(`Added ${res.addedCount} sellable pharmacy items to the POS catalog.`);
+        setTimeout(() => setStockFeedback(null), 4000);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to stock catalog items.');
+    } finally {
+      setStockingCatalog(false);
     }
   }
 
@@ -308,6 +448,22 @@ export function PosCheckoutPage() {
         </div>
       )}
 
+      {stockFeedback && (
+        <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{stockFeedback}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setStockFeedback(null)}
+            className="text-xs font-medium text-emerald-800 hover:text-emerald-950"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {errorMsg && (
         <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {errorMsg}
@@ -317,30 +473,74 @@ export function PosCheckoutPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Catalog Browser */}
         <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search medicine, generic, SKU, or batch..."
-                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
-              />
+          <div className="p-4 border-b border-slate-200 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search medicine, generic, SKU, or batch..."
+                  className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMedQrScanner(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <QrCode className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Scan Medicine QR</span>
+              </button>
             </div>
-            <select
-              value={clsFilter}
-              onChange={(e) => setClsFilter(e.target.value)}
-              aria-label="Filter by product classification"
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-emerald-700 focus:outline-none"
-            >
-              <option value="All">All Classifications</option>
-              {DRUG_CLASSIFICATIONS.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  aria-label="Filter by therapeutic category"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-emerald-700 focus:outline-none"
+                >
+                  <option value="All">All Categories ({medications.length})</option>
+                  {MEDICATION_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={clsFilter}
+                  onChange={(e) => setClsFilter(e.target.value)}
+                  aria-label="Filter by product classification"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-emerald-700 focus:outline-none"
+                >
+                  <option value="All">All Classifications</option>
+                  {DRUG_CLASSIFICATIONS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {adminMode && unstockedRefsCount > 0 && (
+                <button
+                  type="button"
+                  disabled={stockingCatalog}
+                  onClick={() => void handleStockPosCatalog()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  <PackagePlus className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>
+                    {stockingCatalog
+                      ? 'Stocking...'
+                      : `Stock +${unstockedRefsCount} Items`}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
 
           {loading ? (
@@ -350,10 +550,27 @@ export function PosCheckoutPage() {
               ))}
             </div>
           ) : filteredCatalog.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
-              {medications.length === 0
-                ? 'No formulary items available yet. Ask an Administrator to add stock.'
-                : 'No medications match your search.'}
+            <div className="p-10 text-center text-sm text-slate-500 space-y-3">
+              <p>
+                {medications.length === 0
+                  ? 'No formulary items available yet. Ask an Administrator to add stock.'
+                  : 'No medications match your search or selected category.'}
+              </p>
+              {adminMode && unstockedRefsCount > 0 && medications.length === 0 && (
+                <button
+                  type="button"
+                  disabled={stockingCatalog}
+                  onClick={() => void handleStockPosCatalog()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60"
+                >
+                  <PackagePlus className="w-3.5 h-3.5" />
+                  <span>
+                    {stockingCatalog
+                      ? 'Stocking Catalog...'
+                      : `Stock ${unstockedRefsCount} Pharmacy Items Now`}
+                  </span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-slate-200 max-h-[640px] overflow-y-auto">
@@ -427,6 +644,16 @@ export function PosCheckoutPage() {
 
                       <button
                         type="button"
+                        onClick={() => setQrTargetMed(med)}
+                        title="View Medicine Batch QR Code"
+                        aria-label={`View QR code for ${med.name}`}
+                        className="p-2 text-emerald-700 bg-emerald-50/70 hover:bg-emerald-100 rounded-lg border border-emerald-200"
+                      >
+                        <QrCode className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
                         disabled={med.quantity <= 0 || expired}
                         onClick={() => addToCart(med)}
                         className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:bg-slate-200 disabled:text-slate-400 transition-colors whitespace-nowrap"
@@ -461,21 +688,22 @@ export function PosCheckoutPage() {
           ) : (
             <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
               {cartItems.map(({ medication, qty }) => {
-                const retail = medication.retailPrice ?? medication.unitCost * 1.5;
+                const liveMed = medications.find((m) => m.id === medication.id) ?? medication;
+                const retail = liveMed.retailPrice ?? liveMed.unitCost * 1.5;
                 return (
                   <div
-                    key={medication.id}
+                    key={liveMed.id}
                     className="py-2.5 flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <DrugThumbnail
-                        imageUrl={medication.imageUrl}
-                        alt={medication.name}
+                        imageUrl={liveMed.imageUrl}
+                        alt={liveMed.name}
                         size="sm"
                       />
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-slate-900 truncate">
-                          {medication.name}
+                          {liveMed.name}
                         </p>
                         <p className="text-xs font-mono text-slate-500 tabular-nums">
                           {formatCurrency(retail)} × {qty}
@@ -713,6 +941,132 @@ export function PosCheckoutPage() {
             </div>
           </div>
 
+          {/* Prescription (Rx) Verification Card */}
+          <div
+            className={`rounded-xl border p-3.5 space-y-2.5 ${
+              selectedRx
+                ? 'border-emerald-300 bg-emerald-50/50'
+                : hasRxItems
+                  ? 'border-amber-300 bg-amber-50/60'
+                  : 'border-slate-200 bg-slate-50/70'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                {selectedRx ? (
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                ) : (
+                  <FileCheck2
+                    className={`w-4 h-4 shrink-0 ${
+                      hasRxItems ? 'text-amber-700' : 'text-slate-600'
+                    }`}
+                  />
+                )}
+                <span>
+                  Prescription (Rx) Verification
+                  {hasRxItems && !selectedRx ? ' · Required' : ''}
+                </span>
+              </div>
+              {selectedRx ? (
+                <button
+                  type="button"
+                  onClick={() => setSelectedRxId(null)}
+                  className="text-xs text-slate-500 hover:text-red-700 inline-flex items-center gap-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Detach</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowRxModal(true)}
+                  className="text-xs font-medium text-emerald-800 hover:text-emerald-950 underline underline-offset-4 whitespace-nowrap"
+                >
+                  + Log New Rx
+                </button>
+              )}
+            </div>
+
+            {selectedRx ? (
+              <div className="rounded-lg border border-emerald-200 bg-white p-3 space-y-1 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-emerald-800">
+                    {selectedRx.rxNumber}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[11px] font-medium text-emerald-800">
+                    Verified Rx
+                  </span>
+                </div>
+                <p className="font-medium text-slate-900">
+                  Patient: {selectedRx.patientName}
+                </p>
+                <p className="text-[11px] text-slate-600">
+                  {selectedRx.prescriberName} · PRC {selectedRx.prcLicenseNo}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {hasRxItems && (
+                  <p className="text-[11px] text-amber-900 leading-relaxed">
+                    Basket contains <strong>Branded (Rx)</strong> medicine. Attach a verified prescription below or log one for pharmacist approval.
+                  </p>
+                )}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={rxSearch}
+                    onChange={(e) => setRxSearch(e.target.value)}
+                    placeholder="Search verified Rx #, patient, or doctor..."
+                    className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
+                  />
+                </div>
+                {matchingVerifiedRx.length > 0 ? (
+                  <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 max-h-32 overflow-y-auto">
+                    {matchingVerifiedRx.map((rx) => (
+                      <button
+                        key={rx.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedRxId(rx.id);
+                          setRxSearch('');
+                        }}
+                        className="w-full text-left px-3 py-2 hover:bg-emerald-50/70 transition-colors flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-mono font-semibold text-slate-900 truncate">
+                            {rx.rxNumber} · {rx.patientName}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {rx.medicationSummary}
+                          </p>
+                        </div>
+                        <span className="text-[11px] font-medium text-emerald-700 shrink-0">
+                          Attach
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-500 flex items-center justify-between gap-2">
+                    <span>
+                      {pendingRxCount > 0
+                        ? `${pendingRxCount} Rx pending pharmacist review.`
+                        : 'No verified Rx available yet.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/rx-verification')}
+                      className="text-emerald-700 font-medium hover:underline whitespace-nowrap"
+                    >
+                      Open Rx Queue
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="space-y-3 pt-3 border-t border-slate-200">
             {!selectedCard && (
               <div>
@@ -778,9 +1132,15 @@ export function PosCheckoutPage() {
               </span>
             </div>
 
+            {hasRxItems && !selectedRx && (
+              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                Attach a verified Prescription (Rx) above before dispensing Rx medications.
+              </p>
+            )}
+
             <button
               type="button"
-              disabled={cartItems.length === 0 || submitting}
+              disabled={cartItems.length === 0 || submitting || (hasRxItems && !selectedRx)}
               onClick={() => void handleCheckout()}
               className="w-full py-2.5 px-4 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 transition-colors"
             >
@@ -842,6 +1202,53 @@ export function PosCheckoutPage() {
           receipt={viewReceiptModal.receipt}
           fallbackIso={viewReceiptModal.checkedOutAtIso}
           onClose={() => setViewReceiptModal(null)}
+        />
+      )}
+
+      {qrTargetMed && (
+        <MedicineQrModal
+          medication={qrTargetMed}
+          onClose={() => setQrTargetMed(null)}
+        />
+      )}
+
+      {showMedQrScanner && (
+        <MedicineQrScannerModal
+          medications={medications}
+          title="Scan Medicine QR to Add to Cart"
+          subtitle="Scan a medicine batch QR label with camera or handheld scanner to add 1 unit to the basket."
+          actionLabel="Add to Cart"
+          requireSellable
+          onSelectMedication={(med) => addToCart(med)}
+          onClose={() => setShowMedQrScanner(false)}
+        />
+      )}
+
+      {showRxModal && uid && (
+        <PrescriptionFormModal
+          medications={medications}
+          isAdmin={adminMode}
+          defaultMedicationId={firstRxItem?.id || ''}
+          defaultSummary={
+            firstRxItem
+              ? cartItems
+                  .map((line) => `${line.medication.name} x${line.qty}`)
+                  .join(', ')
+              : ''
+          }
+          onClose={() => setShowRxModal(false)}
+          onSubmit={async (data, autoVerify) => {
+            const created = await createPrescription({
+              input: data,
+              actorUid: uid,
+              actorName,
+              actorRole: effectiveRole,
+              autoVerify,
+            });
+            if (created.status === 'verified') {
+              setSelectedRxId(created.id);
+            }
+          }}
         />
       )}
     </AppShell>

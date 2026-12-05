@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   BookOpen,
   CheckCircle2,
+  PackagePlus,
   Pencil,
   Plus,
   Search,
@@ -18,8 +19,14 @@ import {
   useDrugReferences,
   type DrugReferenceInput,
 } from '../context/DrugReferenceContext';
+import { useInventory } from '../context/InventoryContext';
 import { PHARMA_MANUFACTURERS, type DrugReferenceItem } from '../lib/drugReference';
-import { createMedication, type MedicationInput } from '../lib/pharmacyService';
+import {
+  createMedication,
+  getUnstockedReferences,
+  stockCatalogFromReferences,
+  type MedicationInput,
+} from '../lib/pharmacyService';
 import {
   calculateMarginPct,
   DOSAGE_FORMS,
@@ -173,7 +180,7 @@ function ReferenceFormModal({
           <DrugImagePicker
             imageUrl={imageUrl}
             onChange={setImageUrl}
-            label="Drug Product Image (Saved to Reference & Auto-Fill)"
+            label="Drug Product Image (Auto-updates across Inventory, POS Selling, QR & Receipts)"
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -539,6 +546,7 @@ export function DrugReferencePage() {
     updateReference,
     removeReference,
   } = useDrugReferences();
+  const { medications } = useInventory();
 
   const [queryText, setQueryText] = useState('');
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
@@ -550,9 +558,15 @@ export function DrugReferencePage() {
   const [prefillBatchItem, setPrefillBatchItem] = useState<DrugReferenceItem | null>(
     null
   );
+  const [stockingAll, setStockingAll] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const adminAuthorized = isAdmin && effectiveRole === 'admin';
+
+  const unstockedRefs = useMemo(
+    () => getUnstockedReferences(medications, references),
+    [medications, references]
+  );
 
   function notify(msg: string) {
     setFeedback(msg);
@@ -591,6 +605,25 @@ export function DrugReferencePage() {
     if (!firebaseUser) return;
     await createMedication(data, firebaseUser.uid);
     notify(`Added ${data.name} (${data.quantity} ${data.unit}) to live inventory.`);
+  }
+
+  async function handleStockAllUnlisted() {
+    if (!firebaseUser || unstockedRefs.length === 0) return;
+    setStockingAll(true);
+    try {
+      const res = await stockCatalogFromReferences({
+        existingMedications: medications,
+        references,
+        actorUid: firebaseUser.uid,
+      });
+      if (res.addedCount > 0) {
+        notify(`Added ${res.addedCount} catalog items to live POS inventory.`);
+      } else {
+        notify('All catalog drugs are already stocked in live inventory.');
+      }
+    } finally {
+      setStockingAll(false);
+    }
   }
 
   if (!adminAuthorized) {
@@ -638,6 +671,21 @@ export function DrugReferencePage() {
             Save reusable drug profiles with Peso pricing and Box/Banig packaging so you can auto-fill new inventory batches in one click.
           </p>
         </div>
+        {unstockedRefs.length > 0 && (
+          <button
+            type="button"
+            disabled={stockingAll}
+            onClick={() => void handleStockAllUnlisted()}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            <PackagePlus className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>
+              {stockingAll
+                ? 'Stocking to POS...'
+                : `Stock Unlisted (+${unstockedRefs.length})`}
+            </span>
+          </button>
+        )}
       </div>
 
       {feedback && (

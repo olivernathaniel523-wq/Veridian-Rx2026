@@ -403,6 +403,16 @@
           "minLength": 0,
           "maxLength": 8000
         },
+        "prescriptionId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "rxNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -882,6 +892,214 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Prescription": {
+      "title": "Prescription",
+      "description": "Clinical prescription (Rx) verification record submitted by counter staff or administrators before dispensing Rx medications.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "rxNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "patientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "patientAgeOrDob": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30
+        },
+        "prescriberName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "prcLicenseNo": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "clinicOrHospital": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "prescribedDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "medicationSummary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "linkedMedicationId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "rxImageUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120000
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "verified", "dispensed", "rejected"]
+        },
+        "submittedByUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "submittedByName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "submittedByRole": {
+          "type": "string",
+          "enum": ["staff", "admin"]
+        },
+        "verifiedByUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "verifiedByName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "rxNumber",
+        "patientName",
+        "patientAgeOrDob",
+        "prescriberName",
+        "prcLicenseNo",
+        "clinicOrHospital",
+        "prescribedDate",
+        "medicationSummary",
+        "linkedMedicationId",
+        "notes",
+        "status",
+        "submittedByUid",
+        "submittedByName",
+        "submittedByRole",
+        "verifiedByUid",
+        "verifiedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PriceChange": {
+      "title": "PriceChange",
+      "description": "Immutable audit log of administrator retail selling price updates.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "medicationId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "medicationName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "ndcCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "batchNumber": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "unitCost": {
+          "type": "number"
+        },
+        "previousPrice": {
+          "type": "number"
+        },
+        "newPrice": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "syncedReference": {
+          "type": "boolean"
+        },
+        "changedByUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "changedByName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "medicationId",
+        "medicationName",
+        "ndcCode",
+        "batchNumber",
+        "unitCost",
+        "previousPrice",
+        "newPrice",
+        "reason",
+        "syncedReference",
+        "changedByUid",
+        "changedByName",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -928,6 +1146,14 @@
     "/loyaltyCards/{cardId}": {
       "schema": { "$ref": "#/entities/LoyaltyCard" },
       "description": "Registered customer digital loyalty cards with QR codes and point balances."
+    },
+    "/prescriptions/{prescriptionId}": {
+      "schema": { "$ref": "#/entities/Prescription" },
+      "description": "Prescription verification queue and verified Rx dispensing records shared across Admin and Seller panels."
+    },
+    "/priceChanges/{priceChangeId}": {
+      "schema": { "$ref": "#/entities/PriceChange" },
+      "description": "Immutable audit ledger of retail selling price adjustments performed by Pharmacy Administrators."
     }
   }
 }

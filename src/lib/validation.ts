@@ -142,3 +142,28 @@ export function extractCardNumberFromScan(rawScan: string): string {
   return trimmed;
 }
 
+export function formatMedicineQrPayload(med: {
+  id: string;
+  ndcCode: string;
+  batchNumber: string;
+}): string {
+  return `VRX-MED:${med.id}|${med.ndcCode}|${med.batchNumber}`;
+}
+
+export function extractMedicineQrToken(rawScan: string): string {
+  const trimmed = rawScan.trim();
+  if (trimmed.toUpperCase().startsWith('VRX-MED:')) {
+    const body = trimmed.slice('VRX-MED:'.length).trim();
+    const parts = body.split('|');
+    return (parts[0] || '').trim();
+  }
+  return trimmed;
+}
+
+export function generateRxNumber(): string {
+  const now = new Date();
+  const yymm = `${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const suffix = String(Math.floor(10000 + Math.random() * 90000));
+  return `RX-${yymm}-${suffix}`;
+}
+
