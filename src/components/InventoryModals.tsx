@@ -33,6 +33,7 @@ interface ModalShellProps {
   subtitle?: string;
   maxWidthClass?: string;
   onClose: () => void;
+  headerActions?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -41,6 +42,7 @@ function ModalShell({
   subtitle,
   maxWidthClass = 'max-w-xl',
   onClose,
+  headerActions,
   children,
 }: ModalShellProps) {
   return (
@@ -52,21 +54,24 @@ function ModalShell({
       <div
         className={`bg-white border border-slate-200 rounded-xl ${maxWidthClass} w-full max-h-[90vh] overflow-y-auto shadow-xl`}
       >
-        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-slate-200 sticky top-0 bg-white z-10">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-6 py-4 border-b border-slate-200 sticky top-0 bg-white z-10">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
             {subtitle && (
               <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
             )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md"
-            aria-label="Close modal"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-3">
+            {headerActions}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md shrink-0"
+              aria-label="Close modal"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
         <div className="p-6">{children}</div>
       </div>
@@ -610,8 +615,30 @@ export function MedicationFormModal({
       subtitle="Admin-only catalog entry with real-time stock and expiration tracking."
       maxWidthClass="max-w-2xl"
       onClose={onClose}
+      headerActions={
+        <div className="flex items-center gap-2">
+          <span className="hidden md:inline text-xs font-mono text-emerald-700 tabular-nums">
+            Margin: {marginPct}% ({formatCurrency(Math.max(0, retailPrice - unitCost))}/{unit || 'pc'})
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 rounded-lg border border-slate-200"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="medication-form-element"
+            disabled={busy}
+            className="px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60 shadow-sm"
+          >
+            {busy ? 'Saving...' : initial ? 'Save Changes' : 'Add Medication Batch'}
+          </button>
+        </div>
+      }
     >
-      <form onSubmit={handleFormSubmit} className="space-y-4">
+      <form id="medication-form-element" onSubmit={handleFormSubmit} className="space-y-4">
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
             {error}
