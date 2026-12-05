@@ -21,7 +21,7 @@ import {
   toggleLoyaltyCardStatus,
   updateLoyaltyCardDetails,
 } from '../lib/pharmacyService';
-import { formatCurrency, LOYALTY_MIN_PURCHASE_PHP } from '../lib/validation';
+import { formatCurrency, formatPoints } from '../lib/validation';
 import type { LoyaltyCard } from '../types/pharmacy';
 
 export function LoyaltyCardsPage() {
@@ -121,11 +121,9 @@ export function LoyaltyCardsPage() {
             Customer Loyalty &amp; QR Digital Cards
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Register valued customers with verified details to issue official QR digital cards. Qualified purchases of{' '}
-            <span className="font-mono font-medium text-slate-700">
-              {formatCurrency(LOYALTY_MIN_PURCHASE_PHP)}+
-            </span>{' '}
-            earn 1 point per ₱100 spent.
+            Register valued customers with verified details to issue official QR digital cards. Every{' '}
+            <span className="font-mono font-medium text-slate-700">₱100.00</span> earns{' '}
+            <span className="font-mono font-medium text-emerald-700">1.00 pt</span> (₱50 = 0.50 pts · ₱500 = 5.00 pts / ₱5.00).
           </p>
         </div>
       </div>
@@ -151,7 +149,7 @@ export function LoyaltyCardsPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <p className="text-xs font-medium text-slate-500">Customer Points Balance</p>
           <p className="text-2xl font-semibold text-emerald-700 font-mono tabular-nums mt-2">
-            {metrics.totalPoints.toLocaleString()} pts
+            {formatPoints(metrics.totalPoints)} pts
           </p>
           <p className="text-xs text-slate-500 mt-1">
             Redeemable at ₱1.00 / pt during POS checkout
@@ -163,7 +161,7 @@ export function LoyaltyCardsPage() {
             {formatCurrency(metrics.totalSpend)}
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            Purchases ₱500+ automatically credit points
+            ₱50 = 0.50 pts · ₱100 = 1.00 pt · ₱500 = ₱5.00
           </p>
         </div>
       </section>
@@ -206,7 +204,7 @@ export function LoyaltyCardsPage() {
                 : 'No loyalty card matched your search'}
             </p>
             <p className="text-sm text-slate-500 max-w-md mx-auto mb-5">
-              Fill out a customer&apos;s personal details to create their official QR Digital Card before they can earn points on purchases worth ₱500+.
+              Fill out a customer&apos;s personal details to create their official QR Digital Card so they earn 1.00 pt per ₱100 spent (₱50 = 0.50 pts, ₱500 = ₱5.00).
             </p>
             <button
               type="button"
@@ -252,10 +250,10 @@ export function LoyaltyCardsPage() {
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono tabular-nums">
                       <div className="text-sm font-semibold text-emerald-700">
-                        {card.pointsBalance.toLocaleString()} pts
+                        {formatPoints(card.pointsBalance)} pts
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        {card.lifetimePointsEarned.toLocaleString()} earned total
+                        {formatPoints(card.lifetimePointsEarned)} earned total
                       </div>
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono text-sm font-medium text-slate-900 tabular-nums">

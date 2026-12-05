@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Award, CheckCircle2, Clock, Download, Receipt, X } from 'lucide-react';
 import { useBranding } from '../context/BrandingContext';
-import { formatCurrency } from '../lib/validation';
+import { useDrugReferences } from '../context/DrugReferenceContext';
+import { useInventory } from '../context/InventoryContext';
+import { buildDrugImageLookup, findDrugImageUrl } from '../lib/salesAnalytics';
+import { formatCurrency, formatPoints } from '../lib/validation';
 import type { SaleLineItem, SaleReceipt } from '../types/pharmacy';
+import { DrugThumbnail } from './DrugThumbnail';
 
 export function parseSaleLineItems(receipt: SaleReceipt): SaleLineItem[] {
   if (receipt.lineItemsJson) {
@@ -91,6 +95,16 @@ export function formatReceiptDateTime(
   };
 }
 
+async function loadCanvasImage(src?: string): Promise<HTMLImageElement | null> {
+  if (!src || !src.startsWith('data:image/')) return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
 export function DigitalReceiptModal({
   receipt,
   fallbackIso,
@@ -101,9 +115,23 @@ export function DigitalReceiptModal({
   onClose: () => void;
 }) {
   const { pharmacyName, tagline } = useBranding();
+  const { medications } = useInventory();
+  const { references } = useDrugReferences();
   const [downloading, setDownloading] = useState(false);
 
-  const lineItems = useMemo(() => parseSaleLineItems(receipt), [receipt]);
+  const imageLookup = useMemo(
+    () => buildDrugImageLookup(medications, references),
+    [medications, references]
+  );
+
+  const lineItems = useMemo(
+    () =>
+      parseSaleLineItems(receipt).map((item) => ({
+        ...item,
+        imageUrl: findDrugImageUrl(imageLookup, item.name, item.ndcCode),
+      })),
+    [receipt, imageLookup]
+  );
   const timestamp = useMemo(
     () => formatReceiptDateTime(receipt, fallbackIso),
     [receipt, fallbackIso]
@@ -113,11 +141,14 @@ export function DigitalReceiptModal({
   const pointsRedeemed = receipt.pointsRedeemed ?? 0;
   const pointsEarned = receipt.pointsEarned ?? 0;
 
-  function handleDownloadPng() {
+  async function handleDownloadPng() {
     setDownloading(true);
     try {
+      const loadedThumbs = await Promise.all(
+        lineItems.map((item) => loadCanvasImage(item.imageUrl))
+      );
       const width = 680;
-      const rowHeight = 46;
+      const rowHeight = 52;
       const headerHeight = 230;
       const footerHeight = 200;
       const height = headerHeight + Math.max(1, lineItems.length) * rowHeight + footerHeight;
@@ -163,10 +194,18 @@ export function DigitalReceiptModal({
       ctx.stroke();
 
       let y = 256;
-      for (const item of lineItems) {
+      lineItems.forEach((item, idx) => {
+        const thumb = loadedThumbs[idx];
+        const textX = thumb ? 78 : 36;
+        if (thumb) {
+          ctx.drawImage(thumb, 36, y - 14, 32, 32);
+          ctx.strokeStyle = '#E2E8F0';
+          ctx.strokeRect(36, y - 14, 32, 32);
+        }
+
         ctx.fillStyle = '#0F172A';
         ctx.font = '600 14px system-ui, sans-serif';
-        ctx.fillText(item.name.slice(0, 40), 36, y);
+        ctx.fillText(item.name.slice(0, 38), textX, y);
 
         ctx.fillStyle = '#64748B';
         ctx.font = '500 12px monospace';
@@ -174,7 +213,7 @@ export function DigitalReceiptModal({
           item.unitPrice > 0
             ? `${item.qty} x ${formatCurrency(item.unitPrice)}`
             : `${item.qty} unit(s)`;
-        ctx.fillText(priceDesc, 36, y + 18);
+        ctx.fillText(priceDesc, textX, y + 18);
 
         ctx.fillStyle = '#0F172A';
         ctx.font = '700 14px monospace';
@@ -183,7 +222,7 @@ export function DigitalReceiptModal({
         ctx.fillText(lineStr, width - 36 - textWidth, y + 8);
 
         y += rowHeight;
-      }
+      });
 
       ctx.strokeStyle = '#E2E8F0';
       ctx.beginPath();
@@ -201,7 +240,7 @@ export function DigitalReceiptModal({
       if (pointsRedeemed > 0) {
         y += 24;
         ctx.fillStyle = '#047857';
-        ctx.fillText(`Loyalty Points Redeemed (${pointsRedeemed} pts)`, 36, y);
+        ctx.fillText(`Loyalty Points Redeemed (${formatPoints(pointsRedeemed)} pts)`, 36, y);
         const redStr = `-${formatCurrency(pointsRedeemed)}`;
         ctx.fillText(redStr, width - 36 - ctx.measureText(redStr).width, y);
       }
@@ -218,7 +257,7 @@ export function DigitalReceiptModal({
         y += 28;
         ctx.fillStyle = '#047857';
         ctx.font = '600 13px system-ui, sans-serif';
-        ctx.fillText(`Loyalty Points Earned: +${pointsEarned} pts`, 36, y);
+        ctx.fillText(`Loyalty Points Earned: +${formatPoints(pointsEarned)} pts`, 36, y);
       }
 
       y += 34;
@@ -320,12 +359,17 @@ export function DigitalReceiptModal({
                   {lineItems.map((item, idx) => (
                     <tr key={`${item.name}-${idx}`}>
                       <td className="py-2.5 px-3.5">
-                        <p className="font-semibold text-slate-900">{item.name}</p>
-                        {item.ndcCode && (
-                          <p className="font-mono text-[11px] text-slate-400">
-                            {item.ndcCode}
-                          </p>
-                        )}
+                        <div className="flex items-center gap-2.5">
+                          <DrugThumbnail imageUrl={item.imageUrl} alt={item.name} size="sm" />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900">{item.name}</p>
+                            {item.ndcCode && (
+                              <p className="font-mono text-[11px] text-slate-400">
+                                {item.ndcCode}
+                              </p>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
                         {item.unitPrice > 0
@@ -351,7 +395,7 @@ export function DigitalReceiptModal({
 
             {pointsRedeemed > 0 && (
               <div className="flex items-center justify-between text-xs text-emerald-700 font-medium">
-                <span>Loyalty Points Redeemed ({pointsRedeemed} pts)</span>
+                <span>Loyalty Points Redeemed ({formatPoints(pointsRedeemed)} pts)</span>
                 <span className="font-mono tabular-nums">
                   -{formatCurrency(pointsRedeemed)}
                 </span>
@@ -374,7 +418,7 @@ export function DigitalReceiptModal({
                   </span>
                 </span>
                 <span className="font-mono font-semibold text-emerald-700">
-                  +{pointsEarned} pt(s) earned
+                  +{formatPoints(pointsEarned)} pt(s) earned
                 </span>
               </div>
             )}
@@ -391,7 +435,7 @@ export function DigitalReceiptModal({
             <button
               type="button"
               disabled={downloading}
-              onClick={handleDownloadPng}
+              onClick={() => void handleDownloadPng()}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60"
             >
               <Download className="w-4 h-4" />

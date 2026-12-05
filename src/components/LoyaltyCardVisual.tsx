@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Award, Download, ShieldCheck, X } from 'lucide-react';
 import { useBranding } from '../context/BrandingContext';
-import { formatCurrency, formatLoyaltyQrPayload } from '../lib/validation';
+import { formatCurrency, formatLoyaltyQrPayload, formatPoints } from '../lib/validation';
 import type { LoyaltyCard } from '../types/pharmacy';
 
 export function LoyaltyCardVisual({
@@ -87,7 +87,7 @@ export function LoyaltyCardVisual({
                 Available Points
               </p>
               <p className="text-xl font-bold font-mono text-emerald-400 tabular-nums leading-tight">
-                {card.pointsBalance.toLocaleString()} pts
+                {formatPoints(card.pointsBalance)} pts
               </p>
             </div>
           </div>
@@ -114,7 +114,7 @@ export function LoyaltyCardVisual({
       </div>
 
       <div className="mt-4 pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-        <span>Earn 1 pt / ₱100 on purchases ₱500+</span>
+        <span>₱100 = 1.00 pt · ₱50 = 0.50 pt · ₱500 = ₱5.00</span>
         <span className="font-mono tabular-nums">
           Lifetime Spend: {formatCurrency(card.lifetimeSpend)}
         </span>
@@ -194,7 +194,7 @@ export function DigitalLoyaltyCardModal({
       ctx.fillText('POINTS BALANCE', 360, 340);
       ctx.fillStyle = '#34D399';
       ctx.font = '700 32px monospace';
-      ctx.fillText(`${card.pointsBalance} pts`, 360, 378);
+      ctx.fillText(`${formatPoints(card.pointsBalance)} pts`, 360, 378);
 
       // QR Box
       ctx.fillStyle = '#FFFFFF';
@@ -206,7 +206,7 @@ export function DigitalLoyaltyCardModal({
 
       ctx.fillStyle = '#94A3B8';
       ctx.font = '500 18px system-ui, sans-serif';
-      ctx.fillText('Earn 1 pt per ₱100 spent on single purchases worth ₱500.00 or more.', 48, 466);
+      ctx.fillText('Earn 1.00 pt per ₱100 spent (₱50 = 0.50 pts · ₱500 = ₱5.00 value).', 48, 466);
 
       const url = canvas.toDataURL('image/png');
       const a = document.createElement('a');
@@ -235,7 +235,7 @@ export function DigitalLoyaltyCardModal({
                 Customer Digital Loyalty Card
               </h2>
               <p className="text-xs text-slate-500">
-                Scan this QR code at POS Checkout on purchases ₱500+ to earn points.
+                Scan this QR code at POS Checkout to earn and redeem loyalty points.
               </p>
             </div>
           </div>

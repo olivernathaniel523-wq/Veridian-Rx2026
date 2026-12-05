@@ -213,7 +213,7 @@ export function LoyaltyRegistrationModal({
           )}
 
           <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
-            Once registered, the customer receives an official digital loyalty card with a scannable QR code and earns <strong>1 point per ₱100</strong> on purchases worth <strong>₱500.00+</strong>.
+            Once registered, the customer receives an official digital loyalty card with a scannable QR code and earns <strong>1.00 pt per ₱100</strong> spent (₱50 = 0.50 pts · ₱500 = ₱5.00 value).
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">

@@ -311,29 +311,27 @@ export async function completePosCheckout(params: {
     });
   }
 
-  const safePointsRedeemed = loyaltyCard
-    ? Math.max(
-        0,
-        Math.min(
-          Math.floor(redeemPoints),
-          Math.floor(loyaltyCard.pointsBalance),
-          Math.floor(grossAmount)
-        )
-      )
-    : 0;
   const subtotalAmount = Number(grossAmount.toFixed(2));
+  const maxRedeemable = loyaltyCard
+    ? Number(Math.min(loyaltyCard.pointsBalance, subtotalAmount).toFixed(2))
+    : 0;
+  const safePointsRedeemed = loyaltyCard
+    ? Number(Math.max(0, Math.min(Number(redeemPoints) || 0, maxRedeemable)).toFixed(2))
+    : 0;
   const netAmount = Number(Math.max(0, subtotalAmount - safePointsRedeemed).toFixed(2));
   const pointsEarned = loyaltyCard ? calculateLoyaltyPoints(netAmount) : 0;
 
   if (loyaltyCard) {
-    const nextBalance = Math.max(
-      0,
-      Math.min(1_000_000, loyaltyCard.pointsBalance - safePointsRedeemed + pointsEarned)
+    const nextBalance = Number(
+      Math.max(
+        0,
+        Math.min(1_000_000, loyaltyCard.pointsBalance - safePointsRedeemed + pointsEarned)
+      ).toFixed(2)
     );
     batch.update(doc(db, 'loyaltyCards', loyaltyCard.id), {
       pointsBalance: nextBalance,
       lifetimeSpend: Number((loyaltyCard.lifetimeSpend + netAmount).toFixed(2)),
-      lifetimePointsEarned: loyaltyCard.lifetimePointsEarned + pointsEarned,
+      lifetimePointsEarned: Number((loyaltyCard.lifetimePointsEarned + pointsEarned).toFixed(2)),
       updatedAt: serverTimestamp(),
     });
   }

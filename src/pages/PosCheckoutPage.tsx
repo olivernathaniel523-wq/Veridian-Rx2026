@@ -10,8 +10,8 @@ import {
 } from 'firebase/firestore';
 import {
   Award,
+  Calculator,
   CheckCircle2,
-  CreditCard,
   Minus,
   PackagePlus,
   Plus,
@@ -43,9 +43,9 @@ import {
   calculateLoyaltyPoints,
   DRUG_CLASSIFICATIONS,
   formatCurrency,
+  formatPoints,
   getDaysUntilExpiry,
   isExpired,
-  LOYALTY_MIN_PURCHASE_PHP,
   PAYMENT_METHODS,
 } from '../lib/validation';
 import type { LoyaltyCard, Medication, PaymentMethod } from '../types/pharmacy';
@@ -68,6 +68,8 @@ export function PosCheckoutPage() {
   const [mySalesCount, setMySalesCount] = useState(0);
   const [loyaltyCards, setLoyaltyCards] = useState<LoyaltyCard[]>([]);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [calcAmountInput, setCalcAmountInput] = useState('');
   const [redeemPointsInput, setRedeemPointsInput] = useState(0);
 
   const [showScannerModal, setShowScannerModal] = useState(false);
@@ -149,18 +151,31 @@ export function PosCheckoutPage() {
   }, [cartItems]);
 
   const maxRedeemable = selectedCard
-    ? Math.max(0, Math.min(selectedCard.pointsBalance, Math.floor(cartTotals.amount)))
+    ? Number(Math.max(0, Math.min(selectedCard.pointsBalance, cartTotals.amount)).toFixed(2))
     : 0;
   const appliedRedeemPoints = selectedCard
-    ? Math.max(0, Math.min(Math.floor(redeemPointsInput), maxRedeemable))
+    ? Number(Math.max(0, Math.min(Number(redeemPointsInput) || 0, maxRedeemable)).toFixed(2))
     : 0;
   const netPayable = Number(Math.max(0, cartTotals.amount - appliedRedeemPoints).toFixed(2));
-  const projectedEarnedPoints = selectedCard ? calculateLoyaltyPoints(netPayable) : 0;
-  const thresholdProgressPct = Math.min(
-    100,
-    Math.round((netPayable / LOYALTY_MIN_PURCHASE_PHP) * 100)
-  );
-  const shortfallPhp = Math.max(0, Number((LOYALTY_MIN_PURCHASE_PHP - netPayable).toFixed(2)));
+  const projectedEarnedPoints = calculateLoyaltyPoints(netPayable);
+
+  const calcNumericAmount =
+    calcAmountInput.trim() === '' ? netPayable : Math.max(0, Number(calcAmountInput) || 0);
+  const calcPreviewPoints = calculateLoyaltyPoints(calcNumericAmount);
+
+  const matchingMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    const active = loyaltyCards.filter((c) => c.status === 'active');
+    if (!q) return [];
+    return active
+      .filter(
+        (c) =>
+          c.fullName.toLowerCase().includes(q) ||
+          c.cardNumber.toLowerCase().includes(q) ||
+          c.mobileNumber.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [loyaltyCards, memberSearch]);
 
   function addToCart(med: Medication) {
     setErrorMsg(null);
@@ -213,6 +228,7 @@ export function PosCheckoutPage() {
       setCart({});
       setCustomerRef('Walk-in Customer');
       setSelectedCardId(null);
+      setMemberSearch('');
       setRedeemPointsInput(0);
       setLastCheckout(result);
       setViewReceiptModal(result);
@@ -262,12 +278,12 @@ export function PosCheckoutPage() {
               <strong className="font-mono">{lastCheckout.receiptNumber}</strong> recorded.
               {lastCheckout.pointsEarned > 0 && (
                 <span className="ml-1.5 font-semibold text-emerald-800">
-                  +{lastCheckout.pointsEarned} loyalty pt(s) credited!
+                  +{formatPoints(lastCheckout.pointsEarned)} loyalty pt(s) credited!
                 </span>
               )}
               {lastCheckout.pointsRedeemed > 0 && (
                 <span className="ml-1.5 text-emerald-700">
-                  ({lastCheckout.pointsRedeemed} pt(s) redeemed)
+                  ({formatPoints(lastCheckout.pointsRedeemed)} pt(s) redeemed)
                 </span>
               )}
             </span>
@@ -509,12 +525,12 @@ export function PosCheckoutPage() {
             </div>
           )}
 
-          {/* Customer Loyalty QR Card Section */}
+          {/* Customer Loyalty Card, Member Search & Auto-Calculated Points */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                 <Award className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span>Valued Customer Loyalty Card (₱500+ = Points)</span>
+                <span>Member Loyalty &amp; Points (₱100 = 1 pt)</span>
               </div>
               {selectedCard && (
                 <button
@@ -543,27 +559,30 @@ export function PosCheckoutPage() {
                     </p>
                   </div>
                   <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-xs font-mono font-semibold text-emerald-700 tabular-nums shrink-0">
-                    {selectedCard.pointsBalance} pts
+                    {formatPoints(selectedCard.pointsBalance)} pts
                   </span>
                 </div>
 
-                {selectedCard.pointsBalance > 0 && cartTotals.amount >= 1 && (
+                {selectedCard.pointsBalance > 0 && cartTotals.amount > 0 && (
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                     <label className="text-[11px] font-medium text-slate-700">
-                      Redeem Points (₱1/pt):
+                      Redeem Points (₱1.00/pt):
                     </label>
                     <div className="flex items-center gap-1.5">
                       <input
                         type="number"
                         min={0}
                         max={maxRedeemable}
+                        step="0.01"
                         value={appliedRedeemPoints}
                         onChange={(e) =>
                           setRedeemPointsInput(
-                            Math.max(0, Math.min(maxRedeemable, Math.round(Number(e.target.value))))
+                            Number(
+                              Math.max(0, Math.min(maxRedeemable, Number(e.target.value) || 0)).toFixed(2)
+                            )
                           )
                         }
-                        className="w-16 text-right rounded border border-slate-300 px-2 py-1 text-xs font-mono tabular-nums"
+                        className="w-20 text-right rounded border border-slate-300 px-2 py-1 text-xs font-mono tabular-nums"
                       />
                       <button
                         type="button"
@@ -576,35 +595,64 @@ export function PosCheckoutPage() {
                   </div>
                 )}
 
-                <div className="space-y-1 pt-1">
-                  <div className="h-1.5 w-full bg-slate-200 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full transition-all ${
-                        netPayable >= LOYALTY_MIN_PURCHASE_PHP
-                          ? 'bg-emerald-600'
-                          : 'bg-amber-500'
-                      }`}
-                      style={{ width: `${thresholdProgressPct}%` }}
-                    />
-                  </div>
-                  <p className="text-[11px] text-slate-600">
-                    {netPayable >= LOYALTY_MIN_PURCHASE_PHP ? (
-                      <span className="text-emerald-700 font-medium">
-                        Qualifies! Customer will earn{' '}
-                        <strong className="font-mono">+{projectedEarnedPoints} pt(s)</strong> on
-                        this checkout.
-                      </span>
-                    ) : (
-                      <span>
-                        Add <strong className="font-mono">{formatCurrency(shortfallPhp)}</strong>{' '}
-                        more to reach ₱500.00 minimum for loyalty points.
-                      </span>
-                    )}
-                  </p>
+                <div className="rounded-md bg-emerald-50/70 border border-emerald-200/80 px-2.5 py-2 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-emerald-900 font-medium">
+                    Auto-Calculated Earned Points:
+                  </span>
+                  <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                    +{formatPoints(projectedEarnedPoints)} pts ({formatCurrency(projectedEarnedPoints)})
+                  </span>
                 </div>
               </div>
             ) : (
               <div className="space-y-2.5">
+                {/* Search Member by Name or Card Number */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    placeholder="Search member by name, VRX-MEM card #, or mobile..."
+                    className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
+                  />
+                </div>
+
+                {memberSearch.trim() && (
+                  <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 max-h-40 overflow-y-auto">
+                    {matchingMembers.length === 0 ? (
+                      <div className="px-3 py-2.5 text-[11px] text-slate-500 text-center">
+                        No registered member matched &quot;{memberSearch}&quot;.
+                      </div>
+                    ) : (
+                      matchingMembers.map((card) => (
+                        <button
+                          key={card.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCardId(card.id);
+                            setMemberSearch('');
+                            setRedeemPointsInput(0);
+                          }}
+                          className="w-full text-left px-3 py-2 hover:bg-emerald-50/70 transition-colors flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-900 truncate">
+                              {card.fullName}
+                            </p>
+                            <p className="text-[11px] font-mono text-slate-500 truncate">
+                              {card.cardNumber} · {card.tier}
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-mono font-semibold text-emerald-700 shrink-0 tabular-nums">
+                            {formatPoints(card.pointsBalance)} pts
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -623,21 +671,46 @@ export function PosCheckoutPage() {
                     <span>Register Card</span>
                   </button>
                 </div>
-                {cartTotals.amount >= LOYALTY_MIN_PURCHASE_PHP ? (
-                  <p className="text-[11px] text-emerald-800 font-medium flex items-center gap-1.5">
-                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      Basket is ₱500+! Scan a registered QR card or register customer to award{' '}
-                      <strong>+{calculateLoyaltyPoints(cartTotals.amount)} pts</strong>.
-                    </span>
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-slate-500">
-                    Only customers with registered digital cards earn points on purchases worth ₱500.00 or more.
-                  </p>
-                )}
               </div>
             )}
+
+            {/* Auto-Calculated Points Breakdown & Calculator */}
+            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                  <Calculator className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Auto Points Calculator</span>
+                </span>
+                <span className="text-[11px] text-slate-500 font-mono">
+                  ₱50=0.50 · ₱100=1 · ₱500=5
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-400">
+                    ₱
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={calcAmountInput}
+                    onChange={(e) => setCalcAmountInput(e.target.value)}
+                    placeholder={netPayable > 0 ? netPayable.toFixed(2) : '559.00'}
+                    aria-label="Purchase amount for points calculation"
+                    className="w-full rounded-md border border-slate-200 pl-6 pr-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:border-emerald-700 focus:outline-none"
+                  />
+                </div>
+                <div className="text-right font-mono tabular-nums shrink-0">
+                  <span className="text-xs font-bold text-emerald-700">
+                    = {formatPoints(calcPreviewPoints)} pts
+                  </span>
+                  <span className="block text-[10px] text-slate-500">
+                    ({formatCurrency(calcPreviewPoints)} value)
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="space-y-3 pt-3 border-t border-slate-200">
@@ -690,7 +763,7 @@ export function PosCheckoutPage() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs text-emerald-700 font-medium">
-                  <span>Loyalty Points Redeemed ({appliedRedeemPoints} pts)</span>
+                  <span>Loyalty Points Redeemed ({formatPoints(appliedRedeemPoints)} pts)</span>
                   <span className="font-mono tabular-nums">
                     -{formatCurrency(appliedRedeemPoints)}
                   </span>

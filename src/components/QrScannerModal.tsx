@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, QrCode, Search, X } from 'lucide-react';
-import { extractCardNumberFromScan } from '../lib/validation';
+import { extractCardNumberFromScan, formatPoints } from '../lib/validation';
 import type { LoyaltyCard } from '../types/pharmacy';
 
 interface BarcodeResultLike {
@@ -291,7 +291,7 @@ export function QrScannerModal({
                     </div>
                     <div className="text-right shrink-0">
                       <span className="text-xs font-mono font-semibold text-emerald-700 tabular-nums">
-                        {card.pointsBalance} pts
+                        {formatPoints(card.pointsBalance)} pts
                       </span>
                       <span className="block text-[10px] text-slate-400">
                         Select

@@ -110,16 +110,24 @@ export function formatCurrency(amount: number): string {
   return safe < 0 ? `-₱${formatted}` : `₱${formatted}`;
 }
 
-export const LOYALTY_MIN_PURCHASE_PHP = 500;
 export const LOYALTY_TIERS: LoyaltyTier[] = ['Regular', 'Senior / PWD', 'VIP'];
 
 /**
- * Awards 1 point per ₱100 spent once a single checkout reaches ₱500.00+.
+ * Proportional loyalty rewards:
+ * Every ₱100.00 = 1.00 pt (₱1.00 value)
+ * e.g. ₱50 = 0.50 pts, ₱500 = 5.00 pts, ₱559 = 5.59 pts.
  */
 export function calculateLoyaltyPoints(netAmountPhp: number): number {
-  const safe = Number.isFinite(netAmountPhp) ? netAmountPhp : 0;
-  if (safe < LOYALTY_MIN_PURCHASE_PHP) return 0;
-  return Math.floor(safe / 100);
+  const safe = Number.isFinite(netAmountPhp) && netAmountPhp > 0 ? netAmountPhp : 0;
+  return Number((safe / 100).toFixed(2));
+}
+
+export function formatPoints(points: number): string {
+  const safe = Number.isFinite(points) ? points : 0;
+  return new Intl.NumberFormat('en-PH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(safe);
 }
 
 export function formatLoyaltyQrPayload(cardNumber: string): string {

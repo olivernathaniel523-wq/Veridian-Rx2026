@@ -1,44 +1,44 @@
-import { useMemo, useState } from 'react';
-import { useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  collection,
-  limit,
-  onSnapshot,
-  query,
-  where,
-} from 'firebase/firestore';
-import { Clock, Receipt } from 'lucide-react';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { Clock, Image as ImageIcon, Receipt } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import {
   DigitalReceiptModal,
   formatReceiptDateTime,
   parseSaleLineItems,
 } from '../components/DigitalReceiptModal';
+import { SalesRecordImageModal } from '../components/SalesRecordImageModal';
 import { useAuth } from '../context/AuthContext';
+import { useDrugReferences } from '../context/DrugReferenceContext';
+import { useInventory } from '../context/InventoryContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { formatCurrency } from '../lib/validation';
+import {
+  buildDrugImageLookup,
+  buildPeriodSalesReport,
+  getCurrentMonthKey,
+  getTodayDateKey,
+  type SalesPeriodScope,
+} from '../lib/salesAnalytics';
+import { formatCurrency, formatPoints } from '../lib/validation';
 import type { SaleReceipt } from '../types/pharmacy';
-
-function getTodayDateString(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
 
 export function ShiftSalesPage() {
   const { authReady, firebaseUser, isAdmin, effectiveRole } = useAuth();
+  const { medications } = useInventory();
+  const { references } = useDrugReferences();
   const navigate = useNavigate();
+
   const [sales, setSales] = useState<SaleReceipt[]>([]);
   const [loading, setLoading] = useState(true);
-  const [dateScope, setDateScope] = useState<'today' | 'all'>('today');
+  const [periodScope, setPeriodScope] = useState<SalesPeriodScope>('daily');
+  const [selectedDate, setSelectedDate] = useState<string>(getTodayDateKey);
+  const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonthKey);
   const [selectedReceipt, setSelectedReceipt] = useState<SaleReceipt | null>(null);
+  const [showRecordImageModal, setShowRecordImageModal] = useState(false);
 
   const uid = firebaseUser?.uid;
   const adminMode = isAdmin && effectiveRole === 'admin';
-  const todayStr = getTodayDateString();
 
   useEffect(() => {
     if (!authReady || !uid) return;
@@ -46,7 +46,7 @@ export function ShiftSalesPage() {
     const q = query(
       collection(db, 'sales'),
       where('sellerUid', '==', uid),
-      limit(150)
+      limit(300)
     );
     const unsub = onSnapshot(
       q,
@@ -67,15 +67,24 @@ export function ShiftSalesPage() {
     return unsub;
   }, [authReady, uid]);
 
-  const visibleSales = useMemo(() => {
-    if (dateScope === 'all') return sales;
-    return sales.filter((s) => formatReceiptDateTime(s).localDateKey === todayStr);
-  }, [sales, dateScope, todayStr]);
-
-  const shiftTotal = useMemo(
-    () => visibleSales.reduce((acc, s) => acc + s.totalAmount, 0),
-    [visibleSales]
+  const imageLookup = useMemo(
+    () => buildDrugImageLookup(medications, references),
+    [medications, references]
   );
+
+  const periodReport = useMemo(
+    () =>
+      buildPeriodSalesReport({
+        sales,
+        scope: periodScope,
+        selectedDate,
+        selectedMonth,
+        imageLookup,
+      }),
+    [sales, periodScope, selectedDate, selectedMonth, imageLookup]
+  );
+
+  const visibleSales = periodReport.receipts;
 
   return (
     <AppShell breadcrumb="Seller Panel / My Shift Sales">
@@ -85,7 +94,7 @@ export function ShiftSalesPage() {
             Shift Sales &amp; Digital Receipts
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            View itemized products, unit prices, checkout times, and download digital customer receipts.
+            Track monthly, weekly, and daily shift sales, view itemized prices &amp; times, and save sales record images.
           </p>
         </div>
 
@@ -108,36 +117,65 @@ export function ShiftSalesPage() {
       </div>
 
       <div className="mb-4 bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-          <button
-            type="button"
-            onClick={() => setDateScope('today')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              dateScope === 'today'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Today ({sales.filter((s) => formatReceiptDateTime(s).localDateKey === todayStr).length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setDateScope('all')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              dateScope === 'all'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            All Shifts ({sales.length})
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            {(
+              [
+                ['monthly', 'Monthly'],
+                ['weekly', 'Weekly'],
+                ['daily', 'Daily'],
+                ['all', `All (${sales.length})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setPeriodScope(key)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  periodScope === key
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {periodScope === 'monthly' && (
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value || getCurrentMonthKey())}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:outline-none"
+            />
+          )}
+
+          {(periodScope === 'daily' || periodScope === 'weekly') && (
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value || getTodayDateKey())}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:outline-none"
+            />
+          )}
         </div>
 
-        <div className="text-xs text-slate-600 tabular-nums">
-          Total ({dateScope === 'today' ? 'Today' : 'All'}):{' '}
-          <strong className="font-mono text-sm text-emerald-700">
-            {formatCurrency(shiftTotal)}
-          </strong>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="text-xs text-slate-600 tabular-nums">
+            Total ({periodReport.periodTitle}):{' '}
+            <strong className="font-mono text-sm text-emerald-700">
+              {formatCurrency(periodReport.totalRevenue)}
+            </strong>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowRecordImageModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            <span>Record by Image</span>
+          </button>
         </div>
       </div>
 
@@ -153,7 +191,7 @@ export function ShiftSalesPage() {
             <p className="text-base font-medium text-slate-900 mb-1">
               {sales.length === 0
                 ? 'No shift receipts recorded yet'
-                : 'No sales recorded for today yet'}
+                : `No sales recorded for ${periodReport.periodTitle}`}
             </p>
             <p className="text-sm text-slate-500 mb-5">
               Completed prescription and OTC checkouts from your counter will appear here with full digital receipts.
@@ -202,12 +240,12 @@ export function ShiftSalesPage() {
                           </span>
                           {(sale.pointsEarned ?? 0) > 0 && (
                             <span className="text-[11px] font-mono font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
-                              +{sale.pointsEarned} pts
+                              +{formatPoints(sale.pointsEarned ?? 0)} pts
                             </span>
                           )}
                           {(sale.pointsRedeemed ?? 0) > 0 && (
                             <span className="text-[11px] font-mono font-medium text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                              -{sale.pointsRedeemed} pts
+                              -{formatPoints(sale.pointsRedeemed ?? 0)} pts
                             </span>
                           )}
                         </div>
@@ -261,6 +299,15 @@ export function ShiftSalesPage() {
           onClose={() => setSelectedReceipt(null)}
         />
       )}
+
+      {showRecordImageModal && (
+        <SalesRecordImageModal
+          report={periodReport}
+          showProfit={adminMode}
+          onClose={() => setShowRecordImageModal(false)}
+        />
+      )}
     </AppShell>
   );
 }
+
