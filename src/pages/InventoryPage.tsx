@@ -8,6 +8,7 @@ import {
   Plus,
   QrCode,
   Search,
+  Sparkles,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -18,6 +19,8 @@ import {
   QuickPriceModal,
   StockAdjustModal,
 } from '../components/InventoryModals';
+import { AiPhotoScannerModal } from '../components/AiPhotoScannerModal';
+import type { ScannedProductResult } from '../lib/aiScannerService';
 import {
   MedicineQrModal,
   MedicineQrScannerModal,
@@ -71,6 +74,8 @@ export function InventoryPage() {
   const [qrTarget, setQrTarget] = useState<Medication | null>(null);
   const [showQrScanner, setShowQrScanner] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [scannedBatchPrefill, setScannedBatchPrefill] = useState<ScannedProductResult | null>(null);
+  const [showAiPhotoScanner, setShowAiPhotoScanner] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [stockingCatalog, setStockingCatalog] = useState(false);
   const [busyQuickId, setBusyQuickId] = useState<string | null>(null);
@@ -403,14 +408,28 @@ export function InventoryPage() {
     <AppShell
       breadcrumb="Admin Panel / Inventory & Batches"
       primaryAction={
-        <button
-          type="button"
-          onClick={() => setShowAddModal(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5 shrink-0" />
-          <span>Add Product</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAiPhotoScanner(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-lg transition-colors whitespace-nowrap shrink-0 shadow-xs"
+            title="Scan product packaging picture with Gemini AI"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
+            <span>AI Scan Pic</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setScannedBatchPrefill(null);
+              setShowAddModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span>Add Product</span>
+          </button>
+        </div>
       }
     >
       {feedback && (
@@ -757,9 +776,11 @@ export function InventoryPage() {
       {(showAddModal || editTarget) && uid && (
         <MedicationFormModal
           initial={editTarget}
+          prefillScannedData={scannedBatchPrefill}
           onClose={() => {
             setShowAddModal(false);
             setEditTarget(null);
+            setScannedBatchPrefill(null);
           }}
           onSubmit={async (data) => {
             if (editTarget) {
@@ -769,6 +790,18 @@ export function InventoryPage() {
               await createMedication(data, uid);
               notify(`Added ${data.name} to inventory.`);
             }
+          }}
+        />
+      )}
+
+      {showAiPhotoScanner && (
+        <AiPhotoScannerModal
+          isOpen={showAiPhotoScanner}
+          onClose={() => setShowAiPhotoScanner(false)}
+          onScanComplete={(result) => {
+            setScannedBatchPrefill(result);
+            setShowAddModal(true);
+            notify(`AI scanned "${result.brandName}"! Batch form pre-filled.`);
           }}
         />
       )}

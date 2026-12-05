@@ -1,19 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BookOpen,
+  Camera,
+  Check,
   CheckCircle2,
+  Loader2,
   PackagePlus,
   Pencil,
   Plus,
   Search,
   ShieldAlert,
+  Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { DrugImagePicker, DrugThumbnail } from '../components/DrugThumbnail';
 import { MedicationFormModal } from '../components/InventoryModals';
+import { AiPhotoScannerModal } from '../components/AiPhotoScannerModal';
+import {
+  scanProductImageWithAi,
+  type ScannedProductResult,
+} from '../lib/aiScannerService';
 import { useAuth } from '../context/AuthContext';
 import {
   useDrugReferences,
@@ -47,15 +57,22 @@ type FilterTab = 'all' | 'custom' | 'vitamins' | 'otc' | 'rx';
 
 function ReferenceFormModal({
   initial,
+  prefillScannedData,
   onClose,
   onSubmit,
 }: {
   initial?: DrugReferenceItem | null;
+  prefillScannedData?: ScannedProductResult | null;
   onClose: () => void;
   onSubmit: (data: DrugReferenceInput) => Promise<void>;
 }) {
   const initialMfg = initial?.manufacturer ?? '';
   const mfgInList = initialMfg ? PHARMA_MANUFACTURERS.includes(initialMfg) : false;
+
+  const [showAiModal, setShowAiModal] = useState(false);
+  const [aiDirectScanning, setAiDirectScanning] = useState(false);
+  const [aiFeedback, setAiFeedback] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [brandName, setBrandName] = useState(initial?.brandName ?? '');
   const [genericName, setGenericName] = useState(initial?.genericName ?? '');
@@ -131,6 +148,64 @@ function ReferenceFormModal({
     [retailPrice, memoInfo]
   );
 
+  function applyScannedData(scanned: ScannedProductResult) {
+    setBrandName(scanned.brandName);
+    setGenericName(scanned.genericName);
+    setStrength(scanned.strength);
+    setSkuCode(scanned.skuCode);
+    setCategory(scanned.category);
+    setClassification(scanned.classification);
+    setDosageForm(scanned.dosageForm);
+    setShelfLocation(scanned.shelfLocation);
+    if (PHARMA_MANUFACTURERS.includes(scanned.manufacturer)) {
+      setManufacturerChoice(scanned.manufacturer);
+      setCustomManufacturer('');
+    } else {
+      setManufacturerChoice('__custom__');
+      setCustomManufacturer(scanned.manufacturer);
+    }
+    setBoxes(scanned.boxes);
+    setBanigPerBox(scanned.banigPerBox);
+    setPcsPerBanig(scanned.pcsPerBanig);
+    setUnit(scanned.unit);
+    setUnitCost(scanned.unitCost);
+    setRetailPrice(scanned.retailPrice);
+    setReorderThreshold(scanned.reorderThreshold);
+    setColdChain(scanned.coldChain);
+    setIsVitamin(scanned.category === 'Vitamins & Supplements');
+    if (scanned.imagePreviewUrl) {
+      setImageUrl(scanned.imagePreviewUrl);
+    }
+    setAiFeedback(
+      `AI scanned "${scanned.brandName}" (${scanned.genericName || 'Formula'} ${scanned.strength})! Details auto-filled.`
+    );
+    setError(null);
+  }
+
+  async function handleDirectFileScan(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAiDirectScanning(true);
+    setError(null);
+    try {
+      const scanned = await scanProductImageWithAi(file);
+      applyScannedData(scanned);
+    } catch (err: any) {
+      setError(err.message || 'Failed to scan product image with AI.');
+    } finally {
+      setAiDirectScanning(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  }
+
+  React.useEffect(() => {
+    if (prefillScannedData) {
+      applyScannedData(prefillScannedData);
+    }
+  }, [prefillScannedData]);
+
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -193,6 +268,15 @@ function ReferenceFormModal({
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
             <button
+              type="button"
+              onClick={() => setShowAiModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-lg transition-colors shadow-xs"
+              title="Scan drug box/bottle photo with Gemini AI"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+              <span>AI Scan Pic</span>
+            </button>
+            <button
               type="submit"
               form="reference-form-element"
               disabled={busy}
@@ -217,6 +301,82 @@ function ReferenceFormModal({
               {error}
             </div>
           )}
+
+          {/* AI Camera & Photo Product Auto-Fill Card */}
+          <div className="rounded-xl border border-emerald-300 bg-linear-to-r from-emerald-50/90 via-teal-50/50 to-white p-4 space-y-3 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div className="p-2 bg-emerald-700 text-white rounded-xl shadow-xs shrink-0 mt-0.5 sm:mt-0">
+                  <Sparkles className="w-4 h-4 text-emerald-200" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                    <span>AI Product Picture Auto-Fill</span>
+                    <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-200 px-1.5 py-0.2 rounded uppercase tracking-wider">
+                      Gemini 4 AI
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                    Take a picture or upload any drug box, bottle, or packaging to auto-fill brand, generic, SRP price, and photo.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleDirectFileScan}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={aiDirectScanning}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg shadow-xs transition-colors disabled:opacity-60"
+                  title="Choose image from photos or files"
+                >
+                  <Upload className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Upload Pic</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={aiDirectScanning}
+                  onClick={() => setShowAiModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-xs transition-colors disabled:opacity-60"
+                  title="Open live camera scanner"
+                >
+                  <Camera className="w-3.5 h-3.5 text-emerald-200" />
+                  <span>Take Photo</span>
+                </button>
+              </div>
+            </div>
+
+            {aiDirectScanning && (
+              <div className="flex items-center gap-2.5 rounded-lg border border-emerald-300 bg-emerald-100/70 px-3.5 py-2.5 text-xs text-emerald-950 font-medium">
+                <Loader2 className="w-4 h-4 text-emerald-700 animate-spin shrink-0" />
+                <span>Analyzing product picture with Gemini 4 AI... Extracting details...</span>
+              </div>
+            )}
+
+            {aiFeedback && !aiDirectScanning && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-100/80 px-3.5 py-2 text-xs text-emerald-950">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span className="font-medium truncate">{aiFeedback}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAiFeedback(null)}
+                  className="text-emerald-800 hover:text-emerald-950 text-[11px] font-semibold underline underline-offset-2 shrink-0 ml-2"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </div>
 
           <DrugImagePicker
             imageUrl={imageUrl}
@@ -727,6 +887,12 @@ function ReferenceFormModal({
             </button>
           </div>
         </form>
+
+        <AiPhotoScannerModal
+          isOpen={showAiModal}
+          onClose={() => setShowAiModal(false)}
+          onScanComplete={applyScannedData}
+        />
       </div>
     </div>
   );
@@ -748,6 +914,8 @@ export function DrugReferencePage() {
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [showAddRefModal, setShowAddRefModal] = useState(false);
+  const [scannedRefPrefill, setScannedRefPrefill] = useState<ScannedProductResult | null>(null);
+  const [showAiScanner, setShowAiScanner] = useState(false);
   const [editRefTarget, setEditRefTarget] = useState<{
     item: DrugReferenceItem;
     overrideBuiltIn: boolean;
@@ -851,14 +1019,28 @@ export function DrugReferencePage() {
     <AppShell
       breadcrumb="Admin Panel / Drug Reference"
       primaryAction={
-        <button
-          type="button"
-          onClick={() => setShowAddRefModal(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4 shrink-0" />
-          <span>Add Drug Reference</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAiScanner(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-lg transition-colors whitespace-nowrap shrink-0 shadow-xs"
+            title="Scan drug packaging photo with Gemini AI"
+          >
+            <Sparkles className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>AI Scan Pic</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setScannedRefPrefill(null);
+              setShowAddRefModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Add Drug Reference</span>
+          </button>
+        </div>
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
@@ -1202,10 +1384,26 @@ export function DrugReferencePage() {
 
       {showAddRefModal && (
         <ReferenceFormModal
-          onClose={() => setShowAddRefModal(false)}
+          prefillScannedData={scannedRefPrefill}
+          onClose={() => {
+            setShowAddRefModal(false);
+            setScannedRefPrefill(null);
+          }}
           onSubmit={async (data) => {
             await addReference(data);
             notify(`Saved "${data.brandName}" to the Auto-Fill Drug Reference catalog.`);
+          }}
+        />
+      )}
+
+      {showAiScanner && (
+        <AiPhotoScannerModal
+          isOpen={showAiScanner}
+          onClose={() => setShowAiScanner(false)}
+          onScanComplete={(res) => {
+            setScannedRefPrefill(res);
+            setShowAddRefModal(true);
+            notify(`AI scanned "${res.brandName}"! Auto-filling reference.`);
           }}
         />
       )}

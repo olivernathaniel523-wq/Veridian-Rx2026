@@ -1,6 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, ExternalLink, Lock, Search, X } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  ExternalLink,
+  Loader2,
+  Lock,
+  Search,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   buildGooglePriceSearchUrl,
   calculateMarginPct,
@@ -18,6 +28,11 @@ import {
 import { compareOwnerVsMemoSrp, getPhMemoSrp } from '../lib/phMemoSrp';
 import { useDrugReferences } from '../context/DrugReferenceContext';
 import { DrugThumbnail } from './DrugThumbnail';
+import { AiPhotoScannerModal } from './AiPhotoScannerModal';
+import {
+  scanProductImageWithAi,
+  type ScannedProductResult,
+} from '../lib/aiScannerService';
 import type {
   DosageForm,
   DrugClassification,
@@ -324,11 +339,13 @@ function splitGenericAndStrength(raw: string): { generic: string; strength: stri
 export function MedicationFormModal({
   initial,
   prefillReference,
+  prefillScannedData,
   onClose,
   onSubmit,
 }: {
   initial?: Medication | null;
   prefillReference?: DrugReferenceItem | null;
+  prefillScannedData?: ScannedProductResult | null;
   onClose: () => void;
   onSubmit: (data: MedicationInput) => Promise<void>;
 }) {
@@ -353,6 +370,11 @@ export function MedicationFormModal({
   const initialMfgInList = initialMfgRaw
     ? PHARMA_MANUFACTURERS.includes(initialMfgRaw)
     : false;
+
+  const [showAiScannerModal, setShowAiScannerModal] = useState(false);
+  const [aiScanningDirect, setAiScanningDirect] = useState(false);
+  const [aiScanFeedback, setAiScanFeedback] = useState<string | null>(null);
+  const directFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [refQuery, setRefQuery] = useState('');
   const [showRefResults, setShowRefResults] = useState(false);
@@ -503,6 +525,66 @@ export function MedicationFormModal({
     setError(null);
   }
 
+  function applyAiScannedData(scanned: ScannedProductResult) {
+    setName(scanned.brandName);
+    setGenericBase(scanned.genericName);
+    setStrength(scanned.strength);
+    setNdcCode(scanned.skuCode);
+    setBatchNumber(scanned.batchNumber);
+    setCategory(scanned.category);
+    setClassification(scanned.classification);
+    setDosageForm(scanned.dosageForm);
+    setStorageLocation(scanned.shelfLocation);
+    if (PHARMA_MANUFACTURERS.includes(scanned.manufacturer)) {
+      setManufacturerChoice(scanned.manufacturer);
+      setCustomManufacturer('');
+    } else {
+      setManufacturerChoice('__custom__');
+      setCustomManufacturer(scanned.manufacturer);
+    }
+    setBoxes(scanned.boxes);
+    setBanigPerBox(scanned.banigPerBox);
+    setPcsPerBanig(scanned.pcsPerBanig);
+    setQuantity(scanned.boxes * scanned.banigPerBox * scanned.pcsPerBanig);
+    setUnit(scanned.unit);
+    setUnitCost(scanned.unitCost);
+    setRetailPrice(scanned.retailPrice);
+    setReorderThreshold(scanned.reorderThreshold);
+    setExpiryDate(scanned.expiryDate);
+    setColdChain(scanned.coldChain);
+    if (scanned.imagePreviewUrl) {
+      setImageUrl(scanned.imagePreviewUrl);
+    }
+    setAiScanFeedback(
+      `AI successfully scanned "${scanned.brandName}" (${scanned.genericName || 'Formula'} ${scanned.strength})! Form details auto-filled.`
+    );
+    setError(null);
+  }
+
+  async function handleDirectFileScan(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAiScanningDirect(true);
+    setError(null);
+    try {
+      const scanned = await scanProductImageWithAi(file);
+      applyAiScannedData(scanned);
+    } catch (err: any) {
+      setError(err.message || 'Failed to scan product image with AI.');
+    } finally {
+      setAiScanningDirect(false);
+      if (directFileInputRef.current) {
+        directFileInputRef.current.value = '';
+      }
+    }
+  }
+
+  React.useEffect(() => {
+    if (prefillScannedData) {
+      applyAiScannedData(prefillScannedData);
+    }
+  }, [prefillScannedData]);
+
   function handleBoxesChange(nextBoxes: number) {
     const safe = Math.max(0, Math.round(nextBoxes));
     setBoxes(safe);
@@ -622,6 +704,15 @@ export function MedicationFormModal({
           </span>
           <button
             type="button"
+            onClick={() => setShowAiScannerModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-lg transition-colors shadow-xs"
+            title="Scan product picture or label with Gemini AI"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+            <span>AI Scan Pic</span>
+          </button>
+          <button
+            type="button"
             onClick={onClose}
             className="px-3 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 rounded-lg border border-slate-200"
           >
@@ -644,6 +735,82 @@ export function MedicationFormModal({
             {error}
           </div>
         )}
+
+        {/* AI Camera & Photo Product Auto-Fill Card */}
+        <div className="rounded-xl border border-emerald-300 bg-linear-to-r from-emerald-50/90 via-teal-50/50 to-white p-4 space-y-3 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="p-2 bg-emerald-700 text-white rounded-xl shadow-xs shrink-0 mt-0.5 sm:mt-0">
+                <Sparkles className="w-4 h-4 text-emerald-200" />
+              </div>
+              <div>
+                <h3 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                  <span>AI Product Picture Auto-Fill</span>
+                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-200 px-1.5 py-0.2 rounded uppercase tracking-wider">
+                    Gemini 4 AI
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                  Take a picture or upload any drug box, bottle, or blister packaging to auto-fill brand, generic, dosage strength, SRP price, and packaging.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+              <input
+                ref={directFileInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleDirectFileScan}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={aiScanningDirect}
+                onClick={() => directFileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg shadow-xs transition-colors disabled:opacity-60"
+                title="Choose image from photos or files"
+              >
+                <Upload className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Upload Pic</span>
+              </button>
+              <button
+                type="button"
+                disabled={aiScanningDirect}
+                onClick={() => setShowAiScannerModal(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-xs transition-colors disabled:opacity-60"
+                title="Open live camera scanner"
+              >
+                <Camera className="w-3.5 h-3.5 text-emerald-200" />
+                <span>Take Photo</span>
+              </button>
+            </div>
+          </div>
+
+          {aiScanningDirect && (
+            <div className="flex items-center gap-2.5 rounded-lg border border-emerald-300 bg-emerald-100/70 px-3.5 py-2.5 text-xs text-emerald-950 font-medium">
+              <Loader2 className="w-4 h-4 text-emerald-700 animate-spin shrink-0" />
+              <span>Analyzing product picture with Gemini 4 AI... Extracting ingredients, dosage, and pricing...</span>
+            </div>
+          )}
+
+          {aiScanFeedback && !aiScanningDirect && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-100/80 px-3.5 py-2 text-xs text-emerald-950">
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span className="font-medium truncate">{aiScanFeedback}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setAiScanFeedback(null)}
+                className="text-emerald-800 hover:text-emerald-950 text-[11px] font-semibold underline underline-offset-2 shrink-0 ml-2"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* Search Drug Reference to Auto-Fill Card */}
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
@@ -1305,6 +1472,12 @@ export function MedicationFormModal({
           </button>
         </div>
       </form>
+
+      <AiPhotoScannerModal
+        isOpen={showAiScannerModal}
+        onClose={() => setShowAiScannerModal(false)}
+        onScanComplete={applyAiScannedData}
+      />
     </ModalShell>
   );
 }
