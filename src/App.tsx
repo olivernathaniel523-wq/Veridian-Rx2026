@@ -18,6 +18,7 @@ import { PrescriptionsPage } from './pages/PrescriptionsPage';
 import { ProfileSecurityPage } from './pages/ProfileSecurityPage';
 import { ProfitTrendsPage } from './pages/ProfitTrendsPage';
 import { RetailPricePage } from './pages/RetailPricePage';
+import { ShelfReplenishmentPage } from './pages/ShelfReplenishmentPage';
 import { ShiftSalesPage } from './pages/ShiftSalesPage';
 import { SignUpPage } from './pages/SignUpPage';
 import { StaffAccessPage } from './pages/StaffAccessPage';
@@ -188,6 +189,14 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <PrescriptionsPage panelMode="seller" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/restock"
+                element={
+                  <ProtectedRoute>
+                    <ShelfReplenishmentPage />
                   </ProtectedRoute>
                 }
               />

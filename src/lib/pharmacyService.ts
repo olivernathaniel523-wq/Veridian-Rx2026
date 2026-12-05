@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -952,14 +953,195 @@ export async function createRestockRequest(params: {
   }
 }
 
+export interface BulkRestockItem {
+  medication: Medication;
+  quantityToAdd: number;
+}
+
+export async function createBulkRestockRequests(params: {
+  items: BulkRestockItem[];
+  urgency: RestockUrgency;
+  notes: string;
+  actorUid: string;
+  actorName: string;
+}): Promise<{ count: number }> {
+  const { items, urgency, notes, actorUid, actorName } = params;
+  const valid = items.filter((item) => Math.round(item.quantityToAdd) > 0);
+  if (valid.length === 0) {
+    throw new Error('Select at least one product with a quantity greater than 0.');
+  }
+
+  const cleanActorName = clampText(actorName || 'Pharmacy Staff', 80);
+  const cleanNotes = clampText(notes || 'Multi-product shelf replenishment request', 240);
+  const chunkSize = 250;
+
+  try {
+    for (let i = 0; i < valid.length; i += chunkSize) {
+      const chunk = valid.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+
+      for (const entry of chunk) {
+        const reqRef = doc(collection(db, 'restockRequests'));
+        const reqId = sanitizeId(reqRef.id);
+        const qty = Math.max(1, Math.min(100000, Math.round(entry.quantityToAdd)));
+        batch.set(reqRef, {
+          id: reqId,
+          medicationId: entry.medication.id,
+          medicationName: clampText(entry.medication.name, 120),
+          ndcCode: clampText(entry.medication.ndcCode, 32),
+          requestedQuantity: qty,
+          urgency,
+          notes: cleanNotes,
+          status: 'pending',
+          requestedByUid: actorUid,
+          requestedByName: cleanActorName,
+          reviewedByUid: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+    }
+
+    return { count: valid.length };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'restockRequests/bulk');
+  }
+}
+
+export async function recordBulkRestock(params: {
+  items: BulkRestockItem[];
+  referenceNote: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+}): Promise<{ updatedCount: number; totalUnitsAdded: number }> {
+  const { items, referenceNote, actorUid, actorName, actorRole } = params;
+  const valid = items.filter((item) => Math.round(item.quantityToAdd) > 0);
+  if (valid.length === 0) {
+    throw new Error('Select at least one product with a quantity greater than 0.');
+  }
+
+  const cleanActorName = clampText(actorName || 'Administrator', 80);
+  const cleanNote = clampText(
+    referenceNote || 'Bulk shelf stock replenishment',
+    200
+  );
+  const chunkSize = 150;
+  let totalUnitsAdded = 0;
+
+  try {
+    for (let i = 0; i < valid.length; i += chunkSize) {
+      const chunk = valid.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+
+      for (const entry of chunk) {
+        const delta = Math.max(1, Math.min(100000, Math.round(entry.quantityToAdd)));
+        const nextQty = Math.min(1000000, entry.medication.quantity + delta);
+        const appliedDelta = nextQty - entry.medication.quantity;
+        if (appliedDelta <= 0) continue;
+
+        totalUnitsAdded += appliedDelta;
+        const medRef = doc(db, 'medications', entry.medication.id);
+        batch.update(medRef, {
+          quantity: nextQty,
+          updatedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        });
+
+        const movementRef = doc(collection(db, 'stockMovements'));
+        const movementId = sanitizeId(movementRef.id);
+        batch.set(movementRef, {
+          id: movementId,
+          medicationId: entry.medication.id,
+          medicationName: clampText(entry.medication.name, 120),
+          ndcCode: clampText(entry.medication.ndcCode, 32),
+          type: 'restock',
+          quantityDelta: appliedDelta,
+          previousQuantity: entry.medication.quantity,
+          newQuantity: nextQty,
+          referenceNote: cleanNote,
+          performedByUid: actorUid,
+          performedByName: cleanActorName,
+          performedByRole: actorRole,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+    }
+
+    return { updatedCount: valid.length, totalUnitsAdded };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'medications/bulk-restock');
+  }
+}
+
 export async function updateRestockRequestStatus(params: {
   request: RestockRequest;
   status: RestockStatus;
   reviewerUid: string;
+  reviewerName?: string;
   notes?: string;
 }): Promise<void> {
   const cleanId = sanitizeId(params.request.id);
   try {
+    if (params.status === 'fulfilled') {
+      const medRef = doc(db, 'medications', params.request.medicationId);
+      const medSnap = await getDoc(medRef);
+      const batch = writeBatch(db);
+
+      batch.update(doc(db, 'restockRequests', cleanId), {
+        status: 'fulfilled',
+        reviewedByUid: params.reviewerUid,
+        notes: clampText(params.notes ?? params.request.notes, 240),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (medSnap.exists()) {
+        const med = medSnap.data() as Medication;
+        const delta = Math.max(
+          1,
+          Math.min(100000, Math.round(params.request.requestedQuantity))
+        );
+        const nextQty = Math.min(1000000, med.quantity + delta);
+        const appliedDelta = nextQty - med.quantity;
+
+        if (appliedDelta > 0) {
+          batch.update(medRef, {
+            quantity: nextQty,
+            updatedBy: params.reviewerUid,
+            updatedAt: serverTimestamp(),
+          });
+
+          const movRef = doc(collection(db, 'stockMovements'));
+          const movId = sanitizeId(movRef.id);
+          batch.set(movRef, {
+            id: movId,
+            medicationId: med.id,
+            medicationName: clampText(med.name, 120),
+            ndcCode: clampText(med.ndcCode, 32),
+            type: 'restock',
+            quantityDelta: appliedDelta,
+            previousQuantity: med.quantity,
+            newQuantity: nextQty,
+            referenceNote: clampText(
+              `Fulfilled restock request (${params.request.requestedByName})`,
+              200
+            ),
+            performedByUid: params.reviewerUid,
+            performedByName: clampText(params.reviewerName || 'Administrator', 80),
+            performedByRole: 'admin',
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+
+      await batch.commit();
+      return;
+    }
+
     await updateDoc(doc(db, 'restockRequests', cleanId), {
       status: params.status,
       reviewedByUid: params.reviewerUid,

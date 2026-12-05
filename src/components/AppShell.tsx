@@ -10,6 +10,7 @@ import {
   FileCheck2,
   LogOut,
   Menu,
+  PackagePlus,
   PanelLeftClose,
   PanelLeftOpen,
   QrCode,
@@ -106,6 +107,11 @@ export function AppShell({
       to: '/rx-verification',
       label: 'Prescription Verification',
       icon: FileCheck2,
+    },
+    {
+      to: '/restock',
+      label: 'Shelf Replenishment',
+      icon: PackagePlus,
     },
     {
       to: '/loyalty',

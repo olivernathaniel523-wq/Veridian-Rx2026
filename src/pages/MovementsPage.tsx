@@ -219,6 +219,8 @@ export function MovementsPage() {
         request: req,
         status,
         reviewerUid: uid,
+        reviewerName:
+          firebaseUser?.displayName || firebaseUser?.email || 'Administrator',
       });
     } finally {
       setBusyId(null);
@@ -817,9 +819,20 @@ export function MovementsPage() {
                         {req.status}
                       </td>
                       {adminScope && (
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
                           {req.status === 'pending' ? (
                             <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={busyId === req.id}
+                                onClick={() =>
+                                  void handleRequestDecision(req, 'fulfilled')
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-md"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Fulfill &amp; Add Stock</span>
+                              </button>
                               <button
                                 type="button"
                                 disabled={busyId === req.id}
@@ -828,7 +841,6 @@ export function MovementsPage() {
                                 }
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-md"
                               >
-                                <Check className="w-3.5 h-3.5" />
                                 <span>Approve</span>
                               </button>
                               <button
@@ -850,9 +862,9 @@ export function MovementsPage() {
                               onClick={() =>
                                 void handleRequestDecision(req, 'fulfilled')
                               }
-                              className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
+                              className="px-2.5 py-1 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-md"
                             >
-                              Mark fulfilled
+                              Fulfill &amp; Add Stock
                             </button>
                           ) : (
                             <span className="text-xs text-slate-400">Closed</span>
