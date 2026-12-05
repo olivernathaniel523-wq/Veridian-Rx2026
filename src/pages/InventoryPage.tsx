@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Building2,
+  ExternalLink,
   PackagePlus,
   Pencil,
   Plus,
@@ -35,6 +36,7 @@ import {
   updateRetailPrices,
 } from '../lib/pharmacyService';
 import {
+  buildGooglePriceSearchUrl,
   calculateMarginPct,
   DRUG_CLASSIFICATIONS,
   formatCurrency,
@@ -294,8 +296,26 @@ export function InventoryPage() {
               {formatCurrency(retail)}
             </button>
           </div>
-          <div className="text-xs font-sans font-medium text-emerald-700 mt-0.5">
-            {margin}% margin
+          <div className="flex flex-wrap items-center justify-end gap-2 mt-0.5">
+            <span className="text-xs font-sans font-medium text-emerald-700">
+              {margin}% margin
+            </span>
+            <a
+              href={
+                buildGooglePriceSearchUrl({
+                  name: med.name,
+                  genericName: med.genericName,
+                  dosageForm: med.dosageForm,
+                }).url
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Search Google price for: ${med.name}`}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-sans font-medium text-blue-700 transition-colors"
+            >
+              <ExternalLink className="w-3 h-3 shrink-0" />
+              <span>Google Price</span>
+            </a>
           </div>
         </td>
         <td className="py-3.5 px-4 font-mono text-xs tabular-nums">

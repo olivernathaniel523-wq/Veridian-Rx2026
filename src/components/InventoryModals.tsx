@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Lock, Search, X } from 'lucide-react';
+import { Check, ExternalLink, Lock, Search, X } from 'lucide-react';
 import {
+  buildGooglePriceSearchUrl,
   calculateMarginPct,
   DOSAGE_FORMS,
   DRUG_CLASSIFICATIONS,
@@ -1356,6 +1357,24 @@ export function QuickPriceModal({
             <span className="text-sm font-mono font-semibold text-slate-900 tabular-nums">
               {formatCurrency(currentRetail)} ({calculateMarginPct(medication.unitCost, currentRetail)}%)
             </span>
+          </div>
+          <div className="col-span-2 pt-1 border-t border-slate-200 flex items-center justify-between">
+            <span className="text-slate-500">Market Price Research</span>
+            <a
+              href={
+                buildGooglePriceSearchUrl({
+                  name: medication.name,
+                  genericName: medication.genericName,
+                  dosageForm: medication.dosageForm,
+                }).url
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 font-medium transition-colors"
+            >
+              <ExternalLink className="w-3 h-3 shrink-0" />
+              <span>Search Google Price</span>
+            </a>
           </div>
         </div>
 
