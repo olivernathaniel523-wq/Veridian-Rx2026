@@ -33,6 +33,7 @@ import {
   DOSAGE_FORMS,
   DRUG_CLASSIFICATIONS,
   formatCurrency,
+  getProductUnitLabel,
   MEDICATION_CATEGORIES,
 } from '../lib/validation';
 import type {
@@ -100,6 +101,17 @@ function ReferenceFormModal({
 
   const totalPreview =
     Math.max(0, boxes) * Math.max(1, banigPerBox) * Math.max(1, pcsPerBanig);
+  const unitInfo = useMemo(
+    () => getProductUnitLabel(dosageForm, unit),
+    [dosageForm, unit]
+  );
+  const safePcsPerBanig = Math.max(1, pcsPerBanig);
+  const safePcsPerBox = Math.max(1, banigPerBox) * safePcsPerBanig;
+  const banigCost = Number((unitCost * safePcsPerBanig).toFixed(2));
+  const banigRetail = Number((retailPrice * safePcsPerBanig).toFixed(2));
+  const boxCost = Number((unitCost * safePcsPerBox).toFixed(2));
+  const boxRetail = Number((retailPrice * safePcsPerBox).toFixed(2));
+  const marginPct = calculateMarginPct(unitCost, retailPrice);
 
   const memoInfo = useMemo(
     () =>
@@ -453,7 +465,7 @@ function ReferenceFormModal({
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Cost (₱)
+                Cost / {unitInfo.singular} (₱)
               </label>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500">
@@ -473,7 +485,7 @@ function ReferenceFormModal({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Owner Price (₱)
+                Owner Price / {unitInfo.singular} (₱)
               </label>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500">
@@ -507,10 +519,128 @@ function ReferenceFormModal({
             </div>
           </div>
 
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800">
+                Price per {unitInfo.singular} &amp; Pack Breakdown
+              </span>
+              <span className="text-[11px] font-mono text-emerald-700 font-medium tabular-nums">
+                Margin: {marginPct}% ({formatCurrency(Math.max(0, retailPrice - unitCost))}/
+                {unitInfo.singular.toLowerCase()})
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                <p className="text-[11px] font-medium text-slate-500">
+                  Per {unitInfo.singular} (1 {unit || 'pc'})
+                </p>
+                <p className="text-sm font-semibold font-mono text-slate-900 mt-0.5 tabular-nums">
+                  {formatCurrency(retailPrice)}
+                </p>
+                <p className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                  Cost {formatCurrency(unitCost)}
+                </p>
+              </div>
+
+              {safePcsPerBanig > 1 && (
+                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Per Banig ({safePcsPerBanig} {unitInfo.plural})
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-mono text-slate-500">
+                      ₱
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      step="0.01"
+                      value={banigRetail}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (Number.isFinite(val) && val >= 0) {
+                          setRetailPrice(Number((val / safePcsPerBanig).toFixed(2)));
+                        }
+                      }}
+                      className="w-full rounded border border-slate-200 pl-5 pr-2 py-1 text-xs font-semibold font-mono text-slate-900 tabular-nums focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+                  <p className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
+                    Banig Cost {formatCurrency(banigCost)}
+                  </p>
+                </div>
+              )}
+
+              {safePcsPerBox > 1 && (
+                <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Per Box ({safePcsPerBox} {unitInfo.plural})
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="relative" title="Box Selling Price (auto-calculates unit price)">
+                      <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-slate-500">
+                        ₱
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10000000}
+                        step="0.01"
+                        value={boxRetail}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (Number.isFinite(val) && val >= 0) {
+                            setRetailPrice(Number((val / safePcsPerBox).toFixed(2)));
+                          }
+                        }}
+                        aria-label={`Selling price per box (${safePcsPerBox} ${unitInfo.plural})`}
+                        className="w-full rounded border border-slate-200 pl-4 pr-1 py-1 text-xs font-semibold font-mono text-slate-900 tabular-nums focus:border-emerald-700 focus:outline-none"
+                      />
+                    </div>
+                    <div className="relative" title="Box Wholesale Cost (auto-calculates unit cost)">
+                      <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-slate-400">
+                        C
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10000000}
+                        step="0.01"
+                        value={boxCost}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (Number.isFinite(val) && val >= 0) {
+                            setUnitCost(Number((val / safePcsPerBox).toFixed(2)));
+                          }
+                        }}
+                        aria-label={`Cost per box (${safePcsPerBox} ${unitInfo.plural})`}
+                        className="w-full rounded border border-slate-200 bg-slate-50 pl-4 pr-1 py-1 text-xs font-mono text-slate-700 tabular-nums focus:border-emerald-700 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
+                    Retail / Cost per Box
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-600 font-mono tabular-nums">
+              <span>
+                Batch total ({totalPreview} {unitInfo.plural}): Cost{' '}
+                {formatCurrency(totalPreview * unitCost)} · Retail{' '}
+                {formatCurrency(totalPreview * retailPrice)}
+              </span>
+              <span>Edit Banig or Box price to auto-calc per {unitInfo.singular.toLowerCase()}</span>
+            </div>
+          </div>
+
           <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div>
               <span className="font-semibold text-slate-800">
-                PH Memo SRP: {formatCurrency(memoInfo.srp)}
+                PH Memo SRP / {unitInfo.singular}: {formatCurrency(memoInfo.srp)}
               </span>
               <span className="text-slate-500 ml-2">
                 ({memoInfo.referenceLabel})
@@ -875,6 +1005,8 @@ export function DrugReferencePage() {
                   const margin = calculateMarginPct(item.unitCost, item.retailPrice);
                   const memo = getPhMemoSrp(item);
                   const cmp = compareOwnerVsMemoSrp(item.retailPrice, memo);
+                  const rowUnit = getProductUnitLabel(item.dosageForm, item.unit);
+                  const perBoxUnits = Math.max(1, item.banigPerBox) * Math.max(1, item.pcsPerBanig);
                   return (
                     <tr
                       key={item.id}
@@ -939,11 +1071,24 @@ export function DrugReferencePage() {
 
                       <td className="py-3.5 px-4 text-right font-mono tabular-nums">
                         <p className="text-xs font-semibold text-slate-900">
-                          Owner {formatCurrency(item.retailPrice)}{' '}
+                          {formatCurrency(item.retailPrice)} / {rowUnit.singular.toLowerCase()}{' '}
                           <span className="font-normal text-slate-400">
-                            / Cost {formatCurrency(item.unitCost)}
+                            (Cost {formatCurrency(item.unitCost)})
                           </span>
                         </p>
+                        {(item.pcsPerBanig > 1 || perBoxUnits > 1) && (
+                          <p className="text-[11px] text-slate-600 mt-0.5">
+                            {item.pcsPerBanig > 1 &&
+                              `Banig (${item.pcsPerBanig}s): ${formatCurrency(
+                                item.retailPrice * item.pcsPerBanig
+                              )}`}
+                            {item.pcsPerBanig > 1 && perBoxUnits > 1 ? ' · ' : ''}
+                            {perBoxUnits > 1 &&
+                              `Box (${perBoxUnits}s): ${formatCurrency(
+                                item.retailPrice * perBoxUnits
+                              )}`}
+                          </p>
+                        )}
                         <p className="text-[11px] text-slate-600 mt-0.5">
                           Memo SRP {formatCurrency(memo.srp)}{' '}
                           <span className="font-sans text-slate-400">

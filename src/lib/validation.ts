@@ -179,3 +179,80 @@ export function generateRxNumber(): string {
   return `RX-${yymm}-${suffix}`;
 }
 
+export function getProductUnitLabel(
+  dosageForm: string,
+  unit: string
+): { singular: string; plural: string } {
+  const cleanUnit = unit.trim().toLowerCase();
+
+  const unitMap: Record<string, { singular: string; plural: string }> = {
+    bottles: { singular: 'Bottle', plural: 'bottles' },
+    bottle: { singular: 'Bottle', plural: 'bottles' },
+    tubes: { singular: 'Tube', plural: 'tubes' },
+    tube: { singular: 'Tube', plural: 'tubes' },
+    sachets: { singular: 'Sachet', plural: 'sachets' },
+    sachet: { singular: 'Sachet', plural: 'sachets' },
+    vials: { singular: 'Vial', plural: 'vials' },
+    vial: { singular: 'Vial', plural: 'vials' },
+    syringes: { singular: 'Syringe', plural: 'syringes' },
+    syringe: { singular: 'Syringe', plural: 'syringes' },
+    boxes: { singular: 'Box', plural: 'boxes' },
+    box: { singular: 'Box', plural: 'boxes' },
+    packs: { singular: 'Pack', plural: 'packs' },
+    pack: { singular: 'Pack', plural: 'packs' },
+    rolls: { singular: 'Roll', plural: 'rolls' },
+    roll: { singular: 'Roll', plural: 'rolls' },
+    pairs: { singular: 'Pair', plural: 'pairs' },
+    pair: { singular: 'Pair', plural: 'pairs' },
+    kits: { singular: 'Kit', plural: 'kits' },
+    kit: { singular: 'Kit', plural: 'kits' },
+    bars: { singular: 'Bar', plural: 'bars' },
+    bar: { singular: 'Bar', plural: 'bars' },
+    jars: { singular: 'Jar', plural: 'jars' },
+    jar: { singular: 'Jar', plural: 'jars' },
+    sets: { singular: 'Set', plural: 'sets' },
+    set: { singular: 'Set', plural: 'sets' },
+    capsules: { singular: 'Capsule', plural: 'capsules' },
+    capsule: { singular: 'Capsule', plural: 'capsules' },
+    tablets: { singular: 'Tablet', plural: 'tablets' },
+    tablet: { singular: 'Tablet', plural: 'tablets' },
+    inhalers: { singular: 'Inhaler', plural: 'inhalers' },
+    inhaler: { singular: 'Inhaler', plural: 'inhalers' },
+  };
+
+  if (cleanUnit && cleanUnit !== 'pcs' && cleanUnit !== 'pc' && cleanUnit !== 'units' && cleanUnit !== 'unit') {
+    if (unitMap[cleanUnit]) return unitMap[cleanUnit];
+    const cap = cleanUnit.charAt(0).toUpperCase() + cleanUnit.slice(1);
+    const singular = cap.endsWith('s') && cap.length > 2 ? cap.slice(0, -1) : cap;
+    return { singular, plural: cleanUnit };
+  }
+
+  switch (dosageForm) {
+    case 'Capsule':
+      return { singular: 'Capsule', plural: 'capsules' };
+    case 'Tablet':
+      return { singular: 'Tablet', plural: 'tablets' };
+    case 'Inhaler':
+      return { singular: 'Inhaler', plural: 'inhalers' };
+    case 'Oral Solution':
+    case 'Drops / Spray':
+      return { singular: 'Bottle', plural: 'bottles' };
+    case 'Topical':
+      return { singular: 'Tube / Pack', plural: 'tubes / packs' };
+    case 'Injectable Vial':
+      return { singular: 'Vial', plural: 'vials' };
+    case 'Prefilled Syringe':
+      return { singular: 'Syringe', plural: 'syringes' };
+    case 'Diagnostic Device':
+      return { singular: 'Device', plural: 'devices' };
+    case 'Medical Supply':
+      return { singular: 'Piece', plural: 'pieces' };
+    case 'Personal Care':
+    case 'Retail Goods':
+      return { singular: 'Item', plural: 'items' };
+    default:
+      return { singular: 'Unit', plural: cleanUnit || 'units' };
+  }
+}
+
+

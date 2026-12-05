@@ -6,6 +6,7 @@ import {
   DOSAGE_FORMS,
   DRUG_CLASSIFICATIONS,
   formatCurrency,
+  getProductUnitLabel,
   MEDICATION_CATEGORIES,
   RESTOCK_URGENCIES,
 } from '../lib/validation';
@@ -523,6 +524,12 @@ export function MedicationFormModal({
   const calcMatchesTotal =
     Math.max(0, boxes) * Math.max(1, banigPerBox) * Math.max(1, pcsPerBanig) === quantity;
   const marginPct = calculateMarginPct(unitCost, retailPrice);
+  const unitInfo = useMemo(
+    () => getProductUnitLabel(dosageForm, unit),
+    [dosageForm, unit]
+  );
+  const safePcsPerBanig = Math.max(1, pcsPerBanig);
+  const safePcsPerBox = Math.max(1, banigPerBox) * safePcsPerBanig;
 
   const memoInfo = useMemo(
     () =>
@@ -1061,7 +1068,7 @@ export function MedicationFormModal({
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-1">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Cost (₱)
+              Cost / {unitInfo.singular} (₱)
             </label>
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500">
@@ -1082,7 +1089,7 @@ export function MedicationFormModal({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Retail (₱)
+              Price / {unitInfo.singular} (₱)
             </label>
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500">
@@ -1145,10 +1152,68 @@ export function MedicationFormModal({
           </div>
         </div>
 
+        {(safePcsPerBanig > 1 || safePcsPerBox > 1) && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+            <div>
+              <span className="text-slate-500">Per {unitInfo.singular}:</span>{' '}
+              <strong className="font-mono text-slate-900">
+                {formatCurrency(retailPrice)}
+              </strong>
+              <span className="text-slate-400 font-mono ml-1">
+                (C {formatCurrency(unitCost)})
+              </span>
+            </div>
+            {safePcsPerBanig > 1 && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500 whitespace-nowrap">
+                  Banig ({safePcsPerBanig}s):
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={1000000}
+                  step="0.01"
+                  value={Number((retailPrice * safePcsPerBanig).toFixed(2))}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (Number.isFinite(val) && val >= 0) {
+                      setRetailPrice(Number((val / safePcsPerBanig).toFixed(2)));
+                    }
+                  }}
+                  aria-label={`Selling price per banig (${safePcsPerBanig} ${unitInfo.plural})`}
+                  className="w-24 rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-mono font-semibold text-slate-900 tabular-nums focus:border-emerald-700 focus:outline-none"
+                />
+              </div>
+            )}
+            {safePcsPerBox > 1 && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500 whitespace-nowrap">
+                  Box ({safePcsPerBox}s):
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000000}
+                  step="0.01"
+                  value={Number((retailPrice * safePcsPerBox).toFixed(2))}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (Number.isFinite(val) && val >= 0) {
+                      setRetailPrice(Number((val / safePcsPerBox).toFixed(2)));
+                    }
+                  }}
+                  aria-label={`Selling price per box (${safePcsPerBox} ${unitInfo.plural})`}
+                  className="w-28 rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-mono font-semibold text-slate-900 tabular-nums focus:border-emerald-700 focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div>
             <span className="font-semibold text-slate-800">
-              PH Memo SRP: {formatCurrency(memoInfo.srp)}
+              PH Memo SRP / {unitInfo.singular}: {formatCurrency(memoInfo.srp)}
             </span>
             <span className="text-slate-500 ml-2">({memoInfo.referenceLabel})</span>
             <span
