@@ -109,11 +109,16 @@ service cloud.firestore {
         data.classification in ['Branded (Rx)', 'Over-the-Counter (OTC)'] &&
         data.category in [
           'Antibiotics', 'Cardiovascular', 'Endocrine', 'Analgesics',
-          'Vaccines & Cold Chain', 'Respiratory', 'Gastrointestinal', 'Dermatology', 'Other'
+          'Vaccines & Cold Chain', 'Respiratory', 'Gastrointestinal', 'Dermatology',
+          'Eye & Ear Care', 'Vitamins & Supplements', 'First Aid & Medical Supplies',
+          'Diagnostics & Devices', 'Personal Care & Hygiene',
+          'Baby & Incontinence Care', 'Convenience & Front-End', 'Other'
         ] &&
         data.dosageForm in [
           'Tablet', 'Capsule', 'Injectable Vial', 'Oral Solution',
-          'Inhaler', 'Topical', 'Prefilled Syringe'
+          'Inhaler', 'Topical', 'Prefilled Syringe',
+          'Drops / Spray', 'Medical Supply', 'Diagnostic Device',
+          'Personal Care', 'Retail Goods'
         ] &&
         data.manufacturer is string && data.manufacturer.size() >= 2 && data.manufacturer.size() <= 80 &&
         data.batchNumber is string && data.batchNumber.size() >= 2 && data.batchNumber.size() <= 40 &&
@@ -281,12 +286,17 @@ service cloud.firestore {
         data.skuCode is string && data.skuCode.size() >= 3 && data.skuCode.size() <= 32 && data.skuCode.matches('^[a-zA-Z0-9\\-]+$') &&
         data.category in [
           'Antibiotics', 'Cardiovascular', 'Endocrine', 'Analgesics',
-          'Vaccines & Cold Chain', 'Respiratory', 'Gastrointestinal', 'Dermatology', 'Other'
+          'Vaccines & Cold Chain', 'Respiratory', 'Gastrointestinal', 'Dermatology',
+          'Eye & Ear Care', 'Vitamins & Supplements', 'First Aid & Medical Supplies',
+          'Diagnostics & Devices', 'Personal Care & Hygiene',
+          'Baby & Incontinence Care', 'Convenience & Front-End', 'Other'
         ] &&
         data.classification in ['Branded (Rx)', 'Over-the-Counter (OTC)'] &&
         data.dosageForm in [
           'Tablet', 'Capsule', 'Injectable Vial', 'Oral Solution',
-          'Inhaler', 'Topical', 'Prefilled Syringe'
+          'Inhaler', 'Topical', 'Prefilled Syringe',
+          'Drops / Spray', 'Medical Supply', 'Diagnostic Device',
+          'Personal Care', 'Retail Goods'
         ] &&
         data.manufacturer is string && data.manufacturer.size() >= 2 && data.manufacturer.size() <= 80 &&
         data.shelfLocation is string && data.shelfLocation.size() >= 1 && data.shelfLocation.size() <= 60 &&

@@ -27,6 +27,13 @@ export type MedicationCategory =
   | 'Respiratory'
   | 'Gastrointestinal'
   | 'Dermatology'
+  | 'Eye & Ear Care'
+  | 'Vitamins & Supplements'
+  | 'First Aid & Medical Supplies'
+  | 'Diagnostics & Devices'
+  | 'Personal Care & Hygiene'
+  | 'Baby & Incontinence Care'
+  | 'Convenience & Front-End'
   | 'Other';
 
 export type DosageForm =
@@ -36,7 +43,12 @@ export type DosageForm =
   | 'Oral Solution'
   | 'Inhaler'
   | 'Topical'
-  | 'Prefilled Syringe';
+  | 'Prefilled Syringe'
+  | 'Drops / Spray'
+  | 'Medical Supply'
+  | 'Diagnostic Device'
+  | 'Personal Care'
+  | 'Retail Goods';
 
 export interface Medication {
   id: string;

@@ -10,11 +10,14 @@ import {
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   History,
+  PackagePlus,
   Percent,
   RotateCcw,
   Save,
+  Scale,
   Search,
   ShieldAlert,
   SlidersHorizontal,
@@ -27,7 +30,14 @@ import { useAuth } from '../context/AuthContext';
 import { useDrugReferences } from '../context/DrugReferenceContext';
 import { useInventory } from '../context/InventoryContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { updateRetailPrices } from '../lib/pharmacyService';
+import {
+  stockCatalogFromReferences,
+  updateRetailPrices,
+} from '../lib/pharmacyService';
+import {
+  compareOwnerVsMemoSrp,
+  getPhMemoSrp,
+} from '../lib/phMemoSrp';
 import {
   calculateMarginPct,
   DRUG_CLASSIFICATIONS,
@@ -36,9 +46,22 @@ import {
 } from '../lib/validation';
 import type { Medication, PriceChangeLog } from '../types/pharmacy';
 
-type PageTab = 'pricing' | 'history';
-type MarginFilter = 'all' | 'pending' | 'low_margin' | 'rx' | 'otc';
-type BulkMode = 'pct_change' | 'fixed_change' | 'cost_markup' | 'target_margin';
+type PageTab = 'pricing' | 'catalog_compare' | 'history';
+type MarginFilter =
+  | 'all'
+  | 'pending'
+  | 'above_srp'
+  | 'below_at_srp'
+  | 'eo_capped'
+  | 'low_margin'
+  | 'rx'
+  | 'otc';
+type BulkMode =
+  | 'pct_change'
+  | 'fixed_change'
+  | 'cost_markup'
+  | 'target_margin'
+  | 'memo_srp';
 type RoundingMode = 'exact' | 'quarter' | 'half' | 'peso';
 
 function applyRounding(value: number, mode: RoundingMode): number {
@@ -92,6 +115,7 @@ function BulkAdjustModal({
   const previews = useMemo(() => {
     return targetMedications.map((med) => {
       const current = getEffectiveRetail(med);
+      const memo = getPhMemoSrp(med);
       let rawNext = current;
       if (mode === 'pct_change') {
         rawNext = current * (1 + amountValue / 100);
@@ -102,11 +126,14 @@ function BulkAdjustModal({
       } else if (mode === 'target_margin') {
         const clampedMargin = Math.min(95, Math.max(0, amountValue));
         rawNext = med.unitCost / (1 - clampedMargin / 100);
+      } else if (mode === 'memo_srp') {
+        rawNext = memo.srp * (1 + amountValue / 100);
       }
       const nextPrice = applyRounding(rawNext, rounding);
       return {
         medication: med,
         currentPrice: current,
+        memoSrp: memo.srp,
         newPrice: nextPrice,
         changed: nextPrice !== current,
       };
@@ -188,9 +215,10 @@ function BulkAdjustModal({
             <span className="block text-xs font-medium text-slate-700 mb-1.5">
               Pricing Formula
             </span>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {(
                 [
+                  ['memo_srp', 'PH Memo SRP'],
                   ['pct_change', '% Change (+/-)'],
                   ['fixed_change', 'Fixed ₱ (+/-)'],
                   ['cost_markup', 'Cost + Markup %'],
@@ -202,7 +230,10 @@ function BulkAdjustModal({
                   type="button"
                   onClick={() => {
                     setMode(id);
-                    if (id === 'pct_change') setAmountValue(10);
+                    if (id === 'memo_srp') {
+                      setAmountValue(0);
+                      setReason('Aligned owner selling price with Philippine Memo SRP');
+                    } else if (id === 'pct_change') setAmountValue(10);
                     else if (id === 'fixed_change') setAmountValue(1);
                     else if (id === 'cost_markup') setAmountValue(35);
                     else setAmountValue(30);
@@ -222,13 +253,15 @@ function BulkAdjustModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                {mode === 'pct_change'
-                  ? 'Percentage Change (%)'
-                  : mode === 'fixed_change'
-                    ? 'Peso Adjustment (₱)'
-                    : mode === 'cost_markup'
-                      ? 'Markup Over Unit Cost (%)'
-                      : 'Desired Profit Margin (%)'}
+                {mode === 'memo_srp'
+                  ? 'Offset from PH Memo SRP (%)'
+                  : mode === 'pct_change'
+                    ? 'Percentage Change (%)'
+                    : mode === 'fixed_change'
+                      ? 'Peso Adjustment (₱)'
+                      : mode === 'cost_markup'
+                        ? 'Markup Over Unit Cost (%)'
+                        : 'Desired Profit Margin (%)'}
               </label>
               <input
                 type="number"
@@ -241,6 +274,7 @@ function BulkAdjustModal({
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
               />
               <p className="text-[11px] text-slate-500 mt-1">
+                {mode === 'memo_srp' && 'Use 0% to match exact PH Memo SRP, or e.g. -5% to price below Memo SRP.'}
                 {mode === 'pct_change' && 'Use negative numbers (e.g. -10) to discount prices.'}
                 {mode === 'fixed_change' && 'Use negative numbers (e.g. -0.50) to lower prices.'}
                 {mode === 'cost_markup' && 'Calculates Unit Cost × (1 + Markup%).'}
@@ -381,6 +415,7 @@ export function RetailPricePage() {
   const [logsLoading, setLogsLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savingAll, setSavingAll] = useState(false);
+  const [stockingCatalog, setStockingCatalog] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -454,14 +489,55 @@ export function RetailPricePage() {
     [pendingChanges]
   );
 
-  const metrics = useMemo(() => {
-    if (medications.length === 0) {
-      return {
-        avgRetail: 0,
-        avgMargin: 0,
-        lowMarginCount: 0,
-      };
+  // Unified comparison across ALL 206+ catalog products (using live Inventory Owner Price when stocked)
+  const medBySku = useMemo(() => {
+    const map = new Map<string, Medication>();
+    for (const m of medications) {
+      if (m.ndcCode) map.set(m.ndcCode.trim().toLowerCase(), m);
     }
+    return map;
+  }, [medications]);
+
+  const medByName = useMemo(() => {
+    const map = new Map<string, Medication>();
+    for (const m of medications) {
+      if (m.name) map.set(m.name.trim().toLowerCase(), m);
+    }
+    return map;
+  }, [medications]);
+
+  const allProductComparisons = useMemo(() => {
+    return references.map((ref) => {
+      const stockedMed =
+        medBySku.get(ref.skuCode.trim().toLowerCase()) ||
+        medByName.get(ref.brandName.trim().toLowerCase()) ||
+        null;
+      const ownerPrice = stockedMed
+        ? getEffectiveRetail(stockedMed)
+        : Number(ref.retailPrice.toFixed(2));
+      const unitCost = stockedMed ? stockedMed.unitCost : ref.unitCost;
+      const memo = getPhMemoSrp({
+        skuCode: ref.skuCode,
+        genericName: ref.genericName,
+        category: ref.category,
+        classification: ref.classification,
+        unitCost,
+        retailPrice: ownerPrice,
+      });
+      const comparison = compareOwnerVsMemoSrp(ownerPrice, memo);
+      return {
+        ref,
+        stockedMed,
+        ownerPrice,
+        unitCost,
+        memo,
+        comparison,
+        marginPct: calculateMarginPct(unitCost, ownerPrice),
+      };
+    });
+  }, [references, medBySku, medByName]);
+
+  const metrics = useMemo(() => {
     let sumRetail = 0;
     let sumMargin = 0;
     let lowMarginCount = 0;
@@ -474,12 +550,33 @@ export function RetailPricePage() {
         lowMarginCount += 1;
       }
     }
+
+    let compliantCatalogCount = 0;
+    let overCapCatalogCount = 0;
+    let aboveCatalogCount = 0;
+    for (const row of allProductComparisons) {
+      if (row.comparison.status === 'below' || row.comparison.status === 'match') {
+        compliantCatalogCount += 1;
+      } else if (row.comparison.status === 'over_cap') {
+        overCapCatalogCount += 1;
+      } else {
+        aboveCatalogCount += 1;
+      }
+    }
+
+    const totalCatalog = allProductComparisons.length;
     return {
-      avgRetail: sumRetail / medications.length,
-      avgMargin: Math.round(sumMargin / medications.length),
+      avgRetail: medications.length > 0 ? sumRetail / medications.length : 0,
+      avgMargin: medications.length > 0 ? Math.round(sumMargin / medications.length) : 0,
       lowMarginCount,
+      compliantCatalogCount,
+      compliantCatalogPct:
+        totalCatalog > 0 ? Math.round((compliantCatalogCount / totalCatalog) * 100) : 100,
+      overCapCatalogCount,
+      aboveCatalogCount,
+      totalCatalog,
     };
-  }, [medications]);
+  }, [medications, allProductComparisons]);
 
   const filteredMedications = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -490,7 +587,17 @@ export function RetailPricePage() {
 
       const retail = getEffectiveRetail(m);
       const margin = calculateMarginPct(m.unitCost, retail);
+      const memo = getPhMemoSrp(m);
+      const cmp = compareOwnerVsMemoSrp(retail, memo);
+
       if (marginFilter === 'pending' && !pendingMap.has(m.id)) return false;
+      if (marginFilter === 'above_srp' && cmp.status !== 'above' && cmp.status !== 'over_cap') {
+        return false;
+      }
+      if (marginFilter === 'below_at_srp' && cmp.status !== 'below' && cmp.status !== 'match') {
+        return false;
+      }
+      if (marginFilter === 'eo_capped' && !memo.isCeilingCapped) return false;
       if (marginFilter === 'low_margin' && margin >= 15 && retail >= m.unitCost) {
         return false;
       }
@@ -503,7 +610,8 @@ export function RetailPricePage() {
         m.genericName.toLowerCase().includes(q) ||
         m.ndcCode.toLowerCase().includes(q) ||
         m.batchNumber.toLowerCase().includes(q) ||
-        (m.manufacturer || m.supplierName).toLowerCase().includes(q)
+        (m.manufacturer || m.supplierName).toLowerCase().includes(q) ||
+        memo.authority.toLowerCase().includes(q)
       );
     });
   }, [
@@ -513,6 +621,56 @@ export function RetailPricePage() {
     classificationFilter,
     marginFilter,
     pendingMap,
+  ]);
+
+  const filteredCatalogComparisons = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allProductComparisons.filter((row) => {
+      const cls = row.ref.classification || 'Branded (Rx)';
+      if (categoryFilter !== 'All' && row.ref.category !== categoryFilter) return false;
+      if (classificationFilter !== 'All' && cls !== classificationFilter) return false;
+
+      if (
+        marginFilter === 'above_srp' &&
+        row.comparison.status !== 'above' &&
+        row.comparison.status !== 'over_cap'
+      ) {
+        return false;
+      }
+      if (
+        marginFilter === 'below_at_srp' &&
+        row.comparison.status !== 'below' &&
+        row.comparison.status !== 'match'
+      ) {
+        return false;
+      }
+      if (marginFilter === 'eo_capped' && !row.memo.isCeilingCapped) return false;
+      if (
+        marginFilter === 'low_margin' &&
+        row.marginPct >= 15 &&
+        row.ownerPrice >= row.unitCost
+      ) {
+        return false;
+      }
+      if (marginFilter === 'rx' && cls !== 'Branded (Rx)') return false;
+      if (marginFilter === 'otc' && cls !== 'Over-the-Counter (OTC)') return false;
+
+      if (!q) return true;
+      return (
+        row.ref.brandName.toLowerCase().includes(q) ||
+        row.ref.genericName.toLowerCase().includes(q) ||
+        row.ref.skuCode.toLowerCase().includes(q) ||
+        row.ref.manufacturer.toLowerCase().includes(q) ||
+        row.memo.authority.toLowerCase().includes(q) ||
+        row.ref.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [
+    allProductComparisons,
+    search,
+    categoryFilter,
+    classificationFilter,
+    marginFilter,
   ]);
 
   const filteredLogs = useMemo(() => {
@@ -632,6 +790,55 @@ export function RetailPricePage() {
     }
   }
 
+  async function handleSnapToMemoSrp(med: Medication) {
+    if (!uid) return;
+    const memo = getPhMemoSrp(med);
+    setSavingId(med.id);
+    setErrorMsg(null);
+    try {
+      const res = await updateRetailPrices({
+        updates: [{ medication: med, newPrice: memo.srp }],
+        reason: `Matched ${memo.referenceLabel} (${formatCurrency(memo.srp)})`,
+        syncDrugReference,
+        references,
+        actorUid: uid,
+        actorName,
+      });
+      clearRowDraft(med.id);
+      notify(
+        `Aligned ${med.name} owner price to PH Memo SRP (${formatCurrency(memo.srp)})${
+          res.syncedRefCount > 0 ? ' and synced Drug Reference.' : '.'
+        }`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to apply PH Memo SRP.');
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function handleStockAllUnlisted() {
+    if (!uid) return;
+    setStockingCatalog(true);
+    setErrorMsg(null);
+    try {
+      const res = await stockCatalogFromReferences({
+        existingMedications: medications,
+        references,
+        actorUid: uid,
+      });
+      if (res.addedCount === 0) {
+        notify('All catalog products are already stocked in Inventory & POS.');
+      } else {
+        notify(`Stocked ${res.addedCount} unlisted pharmacy product(s) into Inventory & POS.`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to stock unlisted products.');
+    } finally {
+      setStockingCatalog(false);
+    }
+  }
+
   const bulkTargetMeds = useMemo(() => {
     if (selectedIds.size > 0) {
       return medications.filter((m) => selectedIds.has(m.id));
@@ -683,14 +890,14 @@ export function RetailPricePage() {
       <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
-            Retail Price Management
+            Retail Price Management &amp; PH Memo SRP
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Change selling prices individually or in bulk — updates take effect immediately in POS Checkout and Digital Receipts.
+            Compare Philippine DOH / EO 104-155 / DTI Suggested Retail Prices against Owner selling prices across all {references.length} products.
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/75 rounded-lg">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/75 rounded-lg">
           <button
             type="button"
             onClick={() => setActiveTab('pricing')}
@@ -701,7 +908,19 @@ export function RetailPricePage() {
             }`}
           >
             <Tag className="w-3.5 h-3.5" />
-            <span>Selling Prices ({medications.length})</span>
+            <span>Owner Inventory ({medications.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('catalog_compare')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              activeTab === 'catalog_compare'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Scale className="w-3.5 h-3.5" />
+            <span>All Products vs PH Memo ({references.length})</span>
           </button>
           <button
             type="button"
@@ -750,29 +969,44 @@ export function RetailPricePage() {
       {/* 4-Column KPI Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-1.5">Priced Inventory SKUs</p>
+          <p className="text-xs font-medium text-slate-500 mb-1.5">Stocked vs Full Catalog</p>
           <p className="text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {medications.length}
+            {medications.length}{' '}
+            <span className="text-sm font-normal text-slate-400">/ {metrics.totalCatalog}</span>
           </p>
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
             {pendingChanges.length > 0
               ? `${pendingChanges.length} unsaved price draft(s)`
-              : 'All shelf prices synced to POS'}
+              : `${metrics.totalCatalog} products have PH Memo SRP`}
           </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-1.5">Average Selling Price</p>
+          <p className="text-xs font-medium text-slate-500 mb-1.5">PH Memo SRP Alignment</p>
           <p className="text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {formatCurrency(metrics.avgRetail)}
+            {metrics.compliantCatalogPct}%{' '}
+            <span className="text-xs font-sans font-medium text-emerald-700">
+              ({metrics.compliantCatalogCount}/{metrics.totalCatalog})
+            </span>
           </p>
-          <p className="text-xs text-slate-500 mt-1">Mean retail price per unit</p>
+          <p
+            className={`text-xs mt-1 tabular-nums ${
+              metrics.overCapCatalogCount > 0 ? 'text-red-700 font-medium' : 'text-slate-500'
+            }`}
+          >
+            {metrics.overCapCatalogCount > 0
+              ? `${metrics.overCapCatalogCount} above EO 104/155 cap · ${metrics.aboveCatalogCount} above SRP`
+              : `${metrics.aboveCatalogCount} item(s) priced above Memo SRP`}
+          </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-1.5">Average Retail Margin</p>
+          <p className="text-xs font-medium text-slate-500 mb-1.5">Average Owner Margin</p>
           <p className="text-2xl font-semibold text-emerald-700 font-mono tabular-nums">
-            {metrics.avgMargin}%
+            {metrics.avgMargin}%{' '}
+            <span className="text-xs font-normal text-slate-500">
+              (Avg {formatCurrency(metrics.avgRetail)})
+            </span>
           </p>
           <p
             className={`text-xs mt-1 tabular-nums ${
@@ -780,8 +1014,8 @@ export function RetailPricePage() {
             }`}
           >
             {metrics.lowMarginCount > 0
-              ? `${metrics.lowMarginCount} batch(es) below 15% margin`
-              : 'Healthy catalog profit margin'}
+              ? `${metrics.lowMarginCount} stocked batch(es) below 15% margin`
+              : 'Healthy stocked profit margin'}
           </p>
         </div>
 
@@ -858,8 +1092,11 @@ export function RetailPricePage() {
                 {(
                   [
                     ['all', 'All Items'],
-                    ['pending', `Pending Edits (${pendingChanges.length})`],
-                    ['low_margin', 'Low Margin (<15%)'],
+                    ['pending', `Pending (${pendingChanges.length})`],
+                    ['above_srp', 'Above Memo SRP'],
+                    ['below_at_srp', 'At / Below SRP'],
+                    ['eo_capped', 'EO 104/155 Cap'],
+                    ['low_margin', 'Low Margin'],
                     ['rx', 'Branded (Rx)'],
                     ['otc', 'OTC'],
                   ] as const
@@ -972,11 +1209,11 @@ export function RetailPricePage() {
                         className="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
                       />
                     </th>
-                    <th className="py-3 px-3">Medication &amp; SKU</th>
+                    <th className="py-3 px-3">Product &amp; SKU</th>
                     <th className="py-3 px-3 text-right">Unit Cost</th>
-                    <th className="py-3 px-3 text-right">Current Selling</th>
-                    <th className="py-3 px-4">New Selling Price (₱)</th>
-                    <th className="py-3 px-3 text-right">Profit / Margin</th>
+                    <th className="py-3 px-3 text-right">PH Memo SRP</th>
+                    <th className="py-3 px-4">Owner Price (₱)</th>
+                    <th className="py-3 px-3 text-right">Owner vs Memo &amp; Margin</th>
                     <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
@@ -991,6 +1228,8 @@ export function RetailPricePage() {
                       Object.prototype.hasOwnProperty.call(draftPrices, med.id) &&
                       parsedDraft === null;
 
+                    const memo = getPhMemoSrp(med);
+                    const srpComparison = compareOwnerVsMemoSrp(effectivePreview, memo);
                     const unitProfit = effectivePreview - med.unitCost;
                     const marginPct = calculateMarginPct(med.unitCost, effectivePreview);
                     const isLoss = effectivePreview < med.unitCost;
@@ -1033,11 +1272,18 @@ export function RetailPricePage() {
                         </td>
 
                         <td className="py-3.5 px-3 text-right font-mono tabular-nums">
-                          <div className="font-medium text-slate-900">
-                            {formatCurrency(currentRetail)}
+                          <div className="font-semibold text-slate-900">
+                            {formatCurrency(memo.srp)}
                           </div>
-                          <div className="text-xs font-sans text-slate-500 mt-0.5">
-                            {calculateMarginPct(med.unitCost, currentRetail)}% margin
+                          <div
+                            className={`text-[11px] font-sans mt-0.5 ${
+                              memo.isCeilingCapped
+                                ? 'text-blue-700 font-medium'
+                                : 'text-slate-500'
+                            }`}
+                            title={memo.notes}
+                          >
+                            {memo.referenceLabel}
                           </div>
                         </td>
 
@@ -1072,6 +1318,16 @@ export function RetailPricePage() {
                             </div>
 
                             <div className="hidden xl:flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateRowDraft(med.id, memo.srp.toFixed(2))
+                                }
+                                className="px-2 py-1 text-[11px] font-mono text-blue-800 bg-blue-50 hover:bg-blue-100 rounded border border-blue-200 whitespace-nowrap"
+                                title={`Set Owner Price to PH Memo SRP (${formatCurrency(memo.srp)})`}
+                              >
+                                = Memo
+                              </button>
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1116,31 +1372,42 @@ export function RetailPricePage() {
 
                         <td className="py-3.5 px-3 text-right font-mono tabular-nums">
                           <div
-                            className={`text-sm font-semibold ${
+                            className={`text-xs font-semibold ${
+                              srpComparison.status === 'over_cap'
+                                ? 'text-red-700'
+                                : srpComparison.status === 'above'
+                                  ? 'text-amber-700'
+                                  : srpComparison.status === 'below'
+                                    ? 'text-blue-700'
+                                    : 'text-emerald-700'
+                            }`}
+                          >
+                            {srpComparison.status === 'match'
+                              ? 'Matches Memo SRP'
+                              : `${srpComparison.diff > 0 ? '+' : ''}${formatCurrency(
+                                  srpComparison.diff
+                                )} (${srpComparison.diffPct > 0 ? '+' : ''}${
+                                  srpComparison.diffPct
+                                }%) · ${srpComparison.shortLabel}`}
+                          </div>
+                          <div
+                            className={`text-xs font-medium mt-0.5 ${
                               isLoss
                                 ? 'text-red-700'
                                 : isThinMargin
                                   ? 'text-amber-700'
-                                  : 'text-emerald-700'
+                                  : 'text-slate-600'
                             }`}
                           >
-                            {unitProfit >= 0 ? '+' : ''}
+                            Margin: {unitProfit >= 0 ? '+' : ''}
                             {formatCurrency(unitProfit)} ({marginPct}%)
                           </div>
-                          <div className="text-[11px] font-sans mt-0.5 flex items-center justify-end gap-1">
-                            {isLoss ? (
-                              <span className="text-red-700 font-medium inline-flex items-center gap-1">
-                                <AlertTriangle className="w-3 h-3" />
-                                Below Cost Loss
-                              </span>
-                            ) : isThinMargin ? (
-                              <span className="text-amber-700 font-medium">
-                                Thin Margin (&lt;15%)
-                              </span>
-                            ) : (
-                              <span className="text-slate-500">Per {med.unit}</span>
-                            )}
-                          </div>
+                          {isLoss && (
+                            <div className="text-[11px] font-sans text-red-700 font-medium inline-flex items-center justify-end gap-1 mt-0.5">
+                              <AlertTriangle className="w-3 h-3" />
+                              Below Cost Loss
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-3.5 px-4 text-right">
@@ -1170,6 +1437,245 @@ export function RetailPricePage() {
                               <span>{savingId === med.id ? 'Saving...' : 'Save'}</span>
                             </button>
                           </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : activeTab === 'catalog_compare' ? (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[240px] max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search all 206 products, generic, SKU, or PH memo authority..."
+                  className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  aria-label="Filter all products by category"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-emerald-700 focus:outline-none"
+                >
+                  <option value="All">All Categories</option>
+                  {MEDICATION_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={classificationFilter}
+                  onChange={(e) => setClassificationFilter(e.target.value)}
+                  aria-label="Filter all products by classification"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-emerald-700 focus:outline-none"
+                >
+                  <option value="All">All Classifications</option>
+                  {DRUG_CLASSIFICATIONS.map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  disabled={stockingCatalog}
+                  onClick={() => void handleStockAllUnlisted()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                >
+                  <PackagePlus className="w-3.5 h-3.5 shrink-0" />
+                  <span>{stockingCatalog ? 'Stocking...' : 'Stock Unlisted to POS'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                {(
+                  [
+                    ['all', `All Products (${allProductComparisons.length})`],
+                    ['above_srp', `Above Memo SRP (${metrics.aboveCatalogCount + metrics.overCapCatalogCount})`],
+                    ['below_at_srp', `At / Below SRP (${metrics.compliantCatalogCount})`],
+                    ['eo_capped', 'EO 104/155 Capped'],
+                    ['rx', 'Branded (Rx)'],
+                    ['otc', 'OTC & Front-End'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setMarginFilter(key)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      marginFilter === key
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <span className="text-xs text-slate-500">
+                Showing {filteredCatalogComparisons.length} of {allProductComparisons.length} products
+              </span>
+            </div>
+          </div>
+
+          {filteredCatalogComparisons.length === 0 ? (
+            <div className="p-12 text-center">
+              <BookOpen className="w-8 h-8 text-slate-300 mx-auto mb-3" />
+              <p className="text-base font-medium text-slate-900 mb-1">
+                No products match your PH Memo comparison filters
+              </p>
+              <p className="text-sm text-slate-500">
+                Try clearing your search or switching category filters.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                    <th className="py-3 px-4">Product &amp; Category</th>
+                    <th className="py-3 px-3 text-right">Unit Cost</th>
+                    <th className="py-3 px-3 text-right">PH Memo SRP (₱)</th>
+                    <th className="py-3 px-3 text-right">Owner Price (₱)</th>
+                    <th className="py-3 px-3 text-right">Variance (Owner vs Memo)</th>
+                    <th className="py-3 px-4 text-right">Quick Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-sm">
+                  {filteredCatalogComparisons.map((row) => {
+                    const { ref, stockedMed, ownerPrice, unitCost, memo, comparison, marginPct } =
+                      row;
+                    return (
+                      <tr key={ref.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3 px-4">
+                          <div className="flex items-start gap-3">
+                            <DrugThumbnail
+                              imageUrl={stockedMed?.imageUrl || ref.imageUrl}
+                              alt={ref.brandName}
+                              size="md"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="font-semibold text-slate-900">{ref.brandName}</p>
+                                {stockedMed ? (
+                                  <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                    Stocked in POS
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
+                                    Catalog Only
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                {ref.genericName} · {ref.category}
+                              </p>
+                              <p className="text-xs font-mono text-slate-500 mt-0.5">
+                                {ref.skuCode} · {ref.manufacturer}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700">
+                          {formatCurrency(unitCost)}
+                        </td>
+
+                        <td className="py-3 px-3 text-right font-mono tabular-nums">
+                          <p className="font-semibold text-slate-900">{formatCurrency(memo.srp)}</p>
+                          <p
+                            className={`text-[11px] font-sans mt-0.5 ${
+                              memo.isCeilingCapped
+                                ? 'text-blue-700 font-medium'
+                                : 'text-slate-500'
+                            }`}
+                            title={memo.notes}
+                          >
+                            {memo.referenceLabel}
+                          </p>
+                        </td>
+
+                        <td className="py-3 px-3 text-right font-mono tabular-nums">
+                          <p className="font-semibold text-slate-900">
+                            {formatCurrency(ownerPrice)}
+                          </p>
+                          <p className="text-[11px] font-sans text-slate-500 mt-0.5">
+                            {marginPct}% margin · {stockedMed ? 'Live POS' : 'Template'}
+                          </p>
+                        </td>
+
+                        <td className="py-3 px-3 text-right font-mono tabular-nums">
+                          <p
+                            className={`text-xs font-semibold ${
+                              comparison.status === 'over_cap'
+                                ? 'text-red-700'
+                                : comparison.status === 'above'
+                                  ? 'text-amber-700'
+                                  : comparison.status === 'below'
+                                    ? 'text-blue-700'
+                                    : 'text-emerald-700'
+                            }`}
+                          >
+                            {comparison.status === 'match'
+                              ? '₱0.00 (0%)'
+                              : `${comparison.diff > 0 ? '+' : ''}${formatCurrency(
+                                  comparison.diff
+                                )} (${comparison.diffPct > 0 ? '+' : ''}${comparison.diffPct}%)`}
+                          </p>
+                          <p className="text-[11px] font-sans text-slate-500 mt-0.5">
+                            {comparison.shortLabel}
+                          </p>
+                        </td>
+
+                        <td className="py-3 px-4 text-right">
+                          {stockedMed ? (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {comparison.status !== 'match' && (
+                                <button
+                                  type="button"
+                                  disabled={savingId === stockedMed.id}
+                                  onClick={() => void handleSnapToMemoSrp(stockedMed)}
+                                  className="px-2.5 py-1.5 text-xs font-medium text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md whitespace-nowrap disabled:opacity-50"
+                                >
+                                  {savingId === stockedMed.id ? 'Saving...' : 'Match Memo SRP'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSearch(stockedMed.ndcCode);
+                                  setActiveTab('pricing');
+                                }}
+                                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-md whitespace-nowrap"
+                              >
+                                Edit Price
+                              </button>
+                            </div>
+                          ) : (
+                            <Link
+                              to="/drug-reference"
+                              className="inline-flex items-center px-2.5 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md whitespace-nowrap"
+                            >
+                              Open in Reference
+                            </Link>
+                          )}
                         </td>
                       </tr>
                     );

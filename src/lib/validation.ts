@@ -29,6 +29,13 @@ export const MEDICATION_CATEGORIES: MedicationCategory[] = [
   'Respiratory',
   'Gastrointestinal',
   'Dermatology',
+  'Eye & Ear Care',
+  'Vitamins & Supplements',
+  'First Aid & Medical Supplies',
+  'Diagnostics & Devices',
+  'Personal Care & Hygiene',
+  'Baby & Incontinence Care',
+  'Convenience & Front-End',
   'Other',
 ];
 
@@ -40,6 +47,11 @@ export const DOSAGE_FORMS: DosageForm[] = [
   'Inhaler',
   'Topical',
   'Prefilled Syringe',
+  'Drops / Spray',
+  'Medical Supply',
+  'Diagnostic Device',
+  'Personal Care',
+  'Retail Goods',
 ];
 
 export const RESTOCK_URGENCIES: RestockUrgency[] = ['routine', 'urgent', 'critical'];

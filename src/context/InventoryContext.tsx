@@ -43,7 +43,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     const medsQuery = query(
       collection(db, 'medications'),
       orderBy('name', 'asc'),
-      limit(300)
+      limit(500)
     );
     const unsub = onSnapshot(
       medsQuery,

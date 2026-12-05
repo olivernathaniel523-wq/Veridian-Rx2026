@@ -78,7 +78,7 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
     const q = query(
       collection(db, 'drugReferences'),
       orderBy('brandName', 'asc'),
-      limit(300)
+      limit(500)
     );
 
     const unsub = onSnapshot(
@@ -145,7 +145,7 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
   ) {
     const skuKey = skuCode.trim().toLowerCase();
     const brandKey = brandName.trim().toLowerCase();
-    const medsSnap = await getDocs(query(collection(db, 'medications'), limit(300)));
+    const medsSnap = await getDocs(query(collection(db, 'medications'), limit(500)));
     for (const medDoc of medsSnap.docs) {
       const data = medDoc.data() as Record<string, unknown>;
       const medSku = String(data.ndcCode ?? '').trim().toLowerCase();

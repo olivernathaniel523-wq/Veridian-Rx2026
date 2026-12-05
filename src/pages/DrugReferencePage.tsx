@@ -21,6 +21,7 @@ import {
 } from '../context/DrugReferenceContext';
 import { useInventory } from '../context/InventoryContext';
 import { PHARMA_MANUFACTURERS, type DrugReferenceItem } from '../lib/drugReference';
+import { compareOwnerVsMemoSrp, getPhMemoSrp } from '../lib/phMemoSrp';
 import {
   createMedication,
   getUnstockedReferences,
@@ -99,6 +100,23 @@ function ReferenceFormModal({
 
   const totalPreview =
     Math.max(0, boxes) * Math.max(1, banigPerBox) * Math.max(1, pcsPerBanig);
+
+  const memoInfo = useMemo(
+    () =>
+      getPhMemoSrp({
+        skuCode,
+        genericName,
+        category,
+        classification,
+        unitCost,
+        retailPrice,
+      }),
+    [skuCode, genericName, category, classification, unitCost, retailPrice]
+  );
+  const srpComparison = useMemo(
+    () => compareOwnerVsMemoSrp(retailPrice, memoInfo),
+    [retailPrice, memoInfo]
+  );
 
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -455,7 +473,7 @@ function ReferenceFormModal({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Retail (₱)
+                Owner Price (₱)
               </label>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500">
@@ -487,6 +505,43 @@ function ReferenceFormModal({
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
               />
             </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div>
+              <span className="font-semibold text-slate-800">
+                PH Memo SRP: {formatCurrency(memoInfo.srp)}
+              </span>
+              <span className="text-slate-500 ml-2">
+                ({memoInfo.referenceLabel})
+              </span>
+              <span
+                className={`ml-2 font-mono font-semibold ${
+                  srpComparison.status === 'over_cap'
+                    ? 'text-red-700'
+                    : srpComparison.status === 'above'
+                      ? 'text-amber-700'
+                      : srpComparison.status === 'below'
+                        ? 'text-blue-700'
+                        : 'text-emerald-700'
+                }`}
+              >
+                · {srpComparison.status === 'match'
+                  ? 'Matches Memo SRP'
+                  : `${srpComparison.diff > 0 ? '+' : ''}${formatCurrency(
+                      srpComparison.diff
+                    )} (${srpComparison.shortLabel})`}
+              </span>
+            </div>
+            {srpComparison.status !== 'match' && (
+              <button
+                type="button"
+                onClick={() => setRetailPrice(memoInfo.srp)}
+                className="px-2.5 py-1 text-[11px] font-medium text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md whitespace-nowrap"
+              >
+                Apply PH Memo SRP
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-5 pt-1">
@@ -549,6 +604,7 @@ export function DrugReferencePage() {
   const { medications } = useInventory();
 
   const [queryText, setQueryText] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('All');
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [showAddRefModal, setShowAddRefModal] = useState(false);
   const [editRefTarget, setEditRefTarget] = useState<{
@@ -581,6 +637,7 @@ export function DrugReferencePage() {
   const filteredReferences = useMemo(() => {
     const q = queryText.trim().toLowerCase();
     return references.filter((item) => {
+      if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
       if (filterTab === 'custom' && !item.isCustom) return false;
       if (filterTab === 'vitamins' && !item.isVitamin) return false;
       if (filterTab === 'otc' && item.classification !== 'Over-the-Counter (OTC)') {
@@ -596,10 +653,11 @@ export function DrugReferencePage() {
         item.strength.toLowerCase().includes(q) ||
         item.skuCode.toLowerCase().includes(q) ||
         item.manufacturer.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
         item.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [references, queryText, filterTab]);
+  }, [references, queryText, categoryFilter, filterTab]);
 
   async function handleAddToInventory(data: MedicationInput) {
     if (!firebaseUser) return;
@@ -723,15 +781,31 @@ export function DrugReferencePage() {
       {/* Filter & Table Card */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={queryText}
-              onChange={(e) => setQueryText(e.target.value)}
-              placeholder="Search brand, generic, SKU, manufacturer, or symptom tag..."
-              className="w-full rounded-lg border border-slate-200 bg-white pl-10 pr-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
-            />
+          <div className="flex flex-wrap items-center gap-2.5 flex-1">
+            <div className="relative flex-1 min-w-[220px] max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={queryText}
+                onChange={(e) => setQueryText(e.target.value)}
+                placeholder="Search product, generic, SKU, manufacturer, or tag..."
+                className="w-full rounded-lg border border-slate-200 bg-white pl-10 pr-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              aria-label="Filter by product category"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-emerald-700 focus:outline-none"
+            >
+              <option value="All">All Categories ({references.length})</option>
+              {MEDICATION_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg">
@@ -790,7 +864,7 @@ export function DrugReferencePage() {
                   <th className="py-3 px-4">Drug &amp; Strength</th>
                   <th className="py-3 px-4">Manufacturer / SKU / Shelf</th>
                   <th className="py-3 px-4">Default Box &amp; Banig</th>
-                  <th className="py-3 px-4 text-right">Cost / Retail (₱)</th>
+                  <th className="py-3 px-4 text-right">PH Memo SRP vs Owner (₱)</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -799,6 +873,8 @@ export function DrugReferencePage() {
                   const totalUnits =
                     item.boxes * item.banigPerBox * item.pcsPerBanig;
                   const margin = calculateMarginPct(item.unitCost, item.retailPrice);
+                  const memo = getPhMemoSrp(item);
+                  const cmp = compareOwnerVsMemoSrp(item.retailPrice, memo);
                   return (
                     <tr
                       key={item.id}
@@ -862,11 +938,34 @@ export function DrugReferencePage() {
                       </td>
 
                       <td className="py-3.5 px-4 text-right font-mono tabular-nums">
-                        <p className="text-xs font-medium text-slate-900">
-                          {formatCurrency(item.unitCost)} / {formatCurrency(item.retailPrice)}
+                        <p className="text-xs font-semibold text-slate-900">
+                          Owner {formatCurrency(item.retailPrice)}{' '}
+                          <span className="font-normal text-slate-400">
+                            / Cost {formatCurrency(item.unitCost)}
+                          </span>
                         </p>
-                        <p className="text-xs text-emerald-700 mt-0.5">
-                          {margin}% margin
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          Memo SRP {formatCurrency(memo.srp)}{' '}
+                          <span className="font-sans text-slate-400">
+                            ({memo.referenceLabel})
+                          </span>
+                        </p>
+                        <p
+                          className={`text-[11px] font-sans font-medium mt-0.5 ${
+                            cmp.status === 'over_cap'
+                              ? 'text-red-700'
+                              : cmp.status === 'above'
+                                ? 'text-amber-700'
+                                : cmp.status === 'below'
+                                  ? 'text-blue-700'
+                                  : 'text-emerald-700'
+                          }`}
+                        >
+                          {cmp.status === 'match'
+                            ? `Matches Memo · ${margin}% margin`
+                            : `${cmp.diff > 0 ? '+' : ''}${formatCurrency(cmp.diff)} (${
+                                cmp.shortLabel
+                              }) · ${margin}% margin`}
                         </p>
                       </td>
 

@@ -13,6 +13,7 @@ import {
   PHARMA_MANUFACTURERS,
   type DrugReferenceItem,
 } from '../lib/drugReference';
+import { compareOwnerVsMemoSrp, getPhMemoSrp } from '../lib/phMemoSrp';
 import { useDrugReferences } from '../context/DrugReferenceContext';
 import { DrugThumbnail } from './DrugThumbnail';
 import type {
@@ -523,6 +524,23 @@ export function MedicationFormModal({
     Math.max(0, boxes) * Math.max(1, banigPerBox) * Math.max(1, pcsPerBanig) === quantity;
   const marginPct = calculateMarginPct(unitCost, retailPrice);
 
+  const memoInfo = useMemo(
+    () =>
+      getPhMemoSrp({
+        skuCode: ndcCode,
+        genericName: genericBase,
+        category,
+        classification,
+        unitCost,
+        retailPrice,
+      }),
+    [ndcCode, genericBase, category, classification, unitCost, retailPrice]
+  );
+  const srpComparison = useMemo(
+    () => compareOwnerVsMemoSrp(retailPrice, memoInfo),
+    [retailPrice, memoInfo]
+  );
+
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -680,40 +698,45 @@ export function MedicationFormModal({
                   No reference match for &quot;{refQuery}&quot;. Enter details manually below.
                 </p>
               ) : (
-                referenceMatches.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => applyDrugReference(item)}
-                    className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50/60 transition-colors flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <DrugThumbnail imageUrl={item.imageUrl} alt={item.brandName} size="sm" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
-                          <span>{item.brandName}</span>
-                          {item.isCustom && (
-                            <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
-                              Custom
+                referenceMatches.map((item) => {
+                  const itemMemo = getPhMemoSrp(item);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => applyDrugReference(item)}
+                      className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50/60 transition-colors flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <DrugThumbnail imageUrl={item.imageUrl} alt={item.brandName} size="sm" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                            <span>{item.brandName}</span>
+                            {item.isCustom && (
+                              <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
+                                Custom
+                              </span>
+                            )}
+                            <span className="font-normal text-slate-500">
+                              · {item.genericName} {item.strength}
                             </span>
-                          )}
-                          <span className="font-normal text-slate-500">
-                            · {item.genericName} {item.strength}
-                          </span>
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                            {item.manufacturer} · {item.classification} · {item.boxes} box × {item.banigPerBox} banig × {item.pcsPerBanig} {item.unit}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="text-xs font-mono font-semibold text-emerald-700 tabular-nums">
+                          Owner {formatCurrency(item.retailPrice)}
                         </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                          {item.manufacturer} · {item.classification} · {item.boxes} box × {item.banigPerBox} banig × {item.pcsPerBanig} {item.unit}
+                        <p className="text-[11px] font-mono text-slate-500 tabular-nums">
+                          Memo {formatCurrency(itemMemo.srp)}
                         </p>
                       </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="text-xs font-mono font-semibold text-emerald-700 tabular-nums">
-                        {formatCurrency(item.retailPrice)}
-                      </p>
-                      <p className="text-[11px] text-slate-400">Auto-Fill</p>
-                    </div>
-                  </button>
-                ))
+                    </button>
+                  );
+                })
               )}
             </div>
           )}
@@ -1120,6 +1143,41 @@ export function MedicationFormModal({
               className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-mono focus:border-emerald-700 focus:outline-none"
             />
           </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div>
+            <span className="font-semibold text-slate-800">
+              PH Memo SRP: {formatCurrency(memoInfo.srp)}
+            </span>
+            <span className="text-slate-500 ml-2">({memoInfo.referenceLabel})</span>
+            <span
+              className={`ml-2 font-mono font-semibold ${
+                srpComparison.status === 'over_cap'
+                  ? 'text-red-700'
+                  : srpComparison.status === 'above'
+                    ? 'text-amber-700'
+                    : srpComparison.status === 'below'
+                      ? 'text-blue-700'
+                      : 'text-emerald-700'
+              }`}
+            >
+              · {srpComparison.status === 'match'
+                ? 'Matches Memo SRP'
+                : `${srpComparison.diff > 0 ? '+' : ''}${formatCurrency(
+                    srpComparison.diff
+                  )} (${srpComparison.shortLabel})`}
+            </span>
+          </div>
+          {srpComparison.status !== 'match' && (
+            <button
+              type="button"
+              onClick={() => setRetailPrice(memoInfo.srp)}
+              className="px-2.5 py-1 text-[11px] font-medium text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md whitespace-nowrap"
+            >
+              Set to PH Memo SRP
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

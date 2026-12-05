@@ -481,7 +481,7 @@ export function PosCheckoutPage() {
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search medicine, generic, SKU, or batch..."
+                  placeholder="Search product, medicine, generic, SKU, or batch..."
                   className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
                 />
               </div>
