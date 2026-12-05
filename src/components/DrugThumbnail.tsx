@@ -34,6 +34,7 @@ export function DrugThumbnail({
         <img
           src={imageUrl}
           alt={alt}
+          referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
           className="w-full h-full object-cover"
         />
