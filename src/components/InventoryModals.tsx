@@ -13,6 +13,7 @@ import {
   type DrugReferenceItem,
 } from '../lib/drugReference';
 import { useDrugReferences } from '../context/DrugReferenceContext';
+import { DrugImagePicker, DrugThumbnail } from './DrugThumbnail';
 import type {
   DosageForm,
   DrugClassification,
@@ -415,6 +416,9 @@ export function MedicationFormModal({
   const [supplierName, setSupplierName] = useState(
     initial?.supplierName ?? 'McKesson Pharmaceutical'
   );
+  const [imageUrl, setImageUrl] = useState(
+    initial?.imageUrl ?? prefillReference?.imageUrl ?? ''
+  );
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -464,6 +468,7 @@ export function MedicationFormModal({
     setRetailPrice(item.retailPrice);
     setReorderThreshold(item.reorderThreshold);
     setColdChain(item.coldChain);
+    setImageUrl(item.imageUrl ?? '');
     setAutoFilledLabel(`${item.brandName} (${item.strength})`);
     setShowRefResults(false);
     setVitaminsOnly(false);
@@ -541,6 +546,7 @@ export function MedicationFormModal({
         storageLocation: storageLocation.trim(),
         coldChain,
         supplierName: supplierName.trim() || resolvedManufacturer,
+        imageUrl,
       });
       onClose();
     } catch (err) {
@@ -661,21 +667,24 @@ export function MedicationFormModal({
                     onClick={() => applyDrugReference(item)}
                     className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50/60 transition-colors flex items-center justify-between gap-3"
                   >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
-                        <span>{item.brandName}</span>
-                        {item.isCustom && (
-                          <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
-                            Custom
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <DrugThumbnail imageUrl={item.imageUrl} alt={item.brandName} size="sm" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                          <span>{item.brandName}</span>
+                          {item.isCustom && (
+                            <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
+                              Custom
+                            </span>
+                          )}
+                          <span className="font-normal text-slate-500">
+                            · {item.genericName} {item.strength}
                           </span>
-                        )}
-                        <span className="font-normal text-slate-500">
-                          · {item.genericName} {item.strength}
-                        </span>
-                      </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                        {item.manufacturer} · {item.classification} · {item.boxes} box × {item.banigPerBox} banig × {item.pcsPerBanig} {item.unit}
-                      </p>
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                          {item.manufacturer} · {item.classification} · {item.boxes} box × {item.banigPerBox} banig × {item.pcsPerBanig} {item.unit}
+                        </p>
+                      </div>
                     </div>
                     <div className="text-right shrink-0">
                       <p className="text-xs font-mono font-semibold text-emerald-700 tabular-nums">
@@ -689,6 +698,12 @@ export function MedicationFormModal({
             </div>
           )}
         </div>
+
+        <DrugImagePicker
+          imageUrl={imageUrl}
+          onChange={setImageUrl}
+          label="Drug Product Image (Optional)"
+        />
 
         {/* Brand / Generic */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

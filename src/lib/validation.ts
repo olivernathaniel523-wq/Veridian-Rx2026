@@ -1,6 +1,7 @@
 import type {
   DosageForm,
   DrugClassification,
+  LoyaltyTier,
   MedicationCategory,
   PaymentMethod,
   RestockUrgency,
@@ -108,3 +109,28 @@ export function formatCurrency(amount: number): string {
   }).format(Math.abs(safe));
   return safe < 0 ? `-₱${formatted}` : `₱${formatted}`;
 }
+
+export const LOYALTY_MIN_PURCHASE_PHP = 500;
+export const LOYALTY_TIERS: LoyaltyTier[] = ['Regular', 'Senior / PWD', 'VIP'];
+
+/**
+ * Awards 1 point per ₱100 spent once a single checkout reaches ₱500.00+.
+ */
+export function calculateLoyaltyPoints(netAmountPhp: number): number {
+  const safe = Number.isFinite(netAmountPhp) ? netAmountPhp : 0;
+  if (safe < LOYALTY_MIN_PURCHASE_PHP) return 0;
+  return Math.floor(safe / 100);
+}
+
+export function formatLoyaltyQrPayload(cardNumber: string): string {
+  return `VRX-CARD:${cardNumber.trim().toUpperCase()}`;
+}
+
+export function extractCardNumberFromScan(rawScan: string): string {
+  const trimmed = rawScan.trim().toUpperCase();
+  if (trimmed.startsWith('VRX-CARD:')) {
+    return trimmed.slice('VRX-CARD:'.length).trim();
+  }
+  return trimmed;
+}
+

@@ -9,6 +9,7 @@ import {
   ClipboardList,
   LogOut,
   Menu,
+  QrCode,
   Receipt,
   Settings,
   ShoppingBag,
@@ -75,6 +76,11 @@ export function AppShell({
       to: adminMode ? '/pos' : '/',
       label: 'POS Checkout',
       icon: ShoppingBag,
+    },
+    {
+      to: '/loyalty',
+      label: 'Loyalty Cards',
+      icon: QrCode,
     },
     {
       to: '/shift-sales',

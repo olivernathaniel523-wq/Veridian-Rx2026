@@ -25,6 +25,7 @@ export interface DrugReferenceItem {
   coldChain: boolean;
   isVitamin?: boolean;
   isCustom?: boolean;
+  imageUrl?: string;
   tags: string[];
 }
 

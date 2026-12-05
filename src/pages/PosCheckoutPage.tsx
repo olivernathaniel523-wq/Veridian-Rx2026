@@ -4,35 +4,51 @@ import {
   collection,
   limit,
   onSnapshot,
+  orderBy,
   query,
   where,
 } from 'firebase/firestore';
 import {
+  Award,
   CheckCircle2,
+  CreditCard,
   Minus,
   PackagePlus,
   Plus,
+  QrCode,
+  Receipt,
   Search,
   ShoppingBag,
   Trash2,
+  UserPlus,
+  X,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { DigitalReceiptModal } from '../components/DigitalReceiptModal';
+import { DrugThumbnail } from '../components/DrugThumbnail';
 import { RestockRequestModal } from '../components/InventoryModals';
+import { DigitalLoyaltyCardModal } from '../components/LoyaltyCardVisual';
+import { LoyaltyRegistrationModal } from '../components/LoyaltyRegistrationModal';
+import { QrScannerModal } from '../components/QrScannerModal';
 import { useAuth } from '../context/AuthContext';
 import { useInventory } from '../context/InventoryContext';
 import { db } from '../lib/firebase';
 import {
   completePosCheckout,
+  createLoyaltyCard,
   createRestockRequest,
+  type PosCheckoutResult,
 } from '../lib/pharmacyService';
 import {
+  calculateLoyaltyPoints,
   DRUG_CLASSIFICATIONS,
   formatCurrency,
   getDaysUntilExpiry,
   isExpired,
+  LOYALTY_MIN_PURCHASE_PHP,
   PAYMENT_METHODS,
 } from '../lib/validation';
-import type { Medication, PaymentMethod } from '../types/pharmacy';
+import type { LoyaltyCard, Medication, PaymentMethod } from '../types/pharmacy';
 
 interface CartLine {
   medication: Medication;
@@ -50,9 +66,18 @@ export function PosCheckoutPage() {
   const [customerRef, setCustomerRef] = useState('Walk-in Customer');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
   const [mySalesCount, setMySalesCount] = useState(0);
+  const [loyaltyCards, setLoyaltyCards] = useState<LoyaltyCard[]>([]);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [redeemPointsInput, setRedeemPointsInput] = useState(0);
+
+  const [showScannerModal, setShowScannerModal] = useState(false);
+  const [showRegisterModal, setShowRegisterModal] = useState(false);
+  const [previewNewCard, setPreviewNewCard] = useState<LoyaltyCard | null>(null);
+
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [lastReceipt, setLastReceipt] = useState<string | null>(null);
+  const [lastCheckout, setLastCheckout] = useState<PosCheckoutResult | null>(null);
+  const [viewReceiptModal, setViewReceiptModal] = useState<PosCheckoutResult | null>(null);
   const [restockTarget, setRestockTarget] = useState<Medication | null>(null);
 
   const uid = firebaseUser?.uid;
@@ -74,6 +99,26 @@ export function PosCheckoutPage() {
     );
     return unsub;
   }, [authReady, uid]);
+
+  useEffect(() => {
+    if (!authReady || !uid) return;
+    const q = query(
+      collection(db, 'loyaltyCards'),
+      orderBy('createdAt', 'desc'),
+      limit(200)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => setLoyaltyCards(snap.docs.map((d) => d.data() as LoyaltyCard)),
+      () => setLoyaltyCards([])
+    );
+    return unsub;
+  }, [authReady, uid]);
+
+  const selectedCard = useMemo(
+    () => loyaltyCards.find((c) => c.id === selectedCardId) ?? null,
+    [loyaltyCards, selectedCardId]
+  );
 
   const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -100,12 +145,26 @@ export function PosCheckoutPage() {
       units += line.qty;
       amount += line.qty * price;
     }
-    return { units, amount };
+    return { units, amount: Number(amount.toFixed(2)) };
   }, [cartItems]);
+
+  const maxRedeemable = selectedCard
+    ? Math.max(0, Math.min(selectedCard.pointsBalance, Math.floor(cartTotals.amount)))
+    : 0;
+  const appliedRedeemPoints = selectedCard
+    ? Math.max(0, Math.min(Math.floor(redeemPointsInput), maxRedeemable))
+    : 0;
+  const netPayable = Number(Math.max(0, cartTotals.amount - appliedRedeemPoints).toFixed(2));
+  const projectedEarnedPoints = selectedCard ? calculateLoyaltyPoints(netPayable) : 0;
+  const thresholdProgressPct = Math.min(
+    100,
+    Math.round((netPayable / LOYALTY_MIN_PURCHASE_PHP) * 100)
+  );
+  const shortfallPhp = Math.max(0, Number((LOYALTY_MIN_PURCHASE_PHP - netPayable).toFixed(2)));
 
   function addToCart(med: Medication) {
     setErrorMsg(null);
-    setLastReceipt(null);
+    setLastCheckout(null);
     if (med.quantity <= 0 || isExpired(med.expiryDate)) return;
     setCart((prev) => {
       const existing = prev[med.id];
@@ -141,17 +200,22 @@ export function PosCheckoutPage() {
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const receipt = await completePosCheckout({
+      const result = await completePosCheckout({
         items: cartItems,
         customerRef: customerRef.trim() || 'Walk-in Customer',
         paymentMethod,
         sellerUid: uid,
         sellerName: actorName,
         sellerRole: effectiveRole,
+        loyaltyCard: selectedCard,
+        redeemPoints: appliedRedeemPoints,
       });
       setCart({});
       setCustomerRef('Walk-in Customer');
-      setLastReceipt(receipt);
+      setSelectedCardId(null);
+      setRedeemPointsInput(0);
+      setLastCheckout(result);
+      setViewReceiptModal(result);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to complete checkout.');
     } finally {
@@ -164,10 +228,10 @@ export function PosCheckoutPage() {
       <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
-            Dispense & POS Checkout
+            Dispense &amp; POS Checkout
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Verify batch expiration, add medications to the counter basket, and issue shift receipts.
+            Verify batch expiration, scan customer loyalty QR cards, and issue shift receipts.
           </p>
         </div>
 
@@ -177,7 +241,7 @@ export function PosCheckoutPage() {
             onClick={() => navigate(adminMode ? '/pos' : '/')}
             className="px-3.5 py-1.5 text-xs font-medium rounded-md bg-white text-slate-900 shadow-xs whitespace-nowrap"
           >
-            Dispense & Checkout
+            Dispense &amp; Checkout
           </button>
           <button
             type="button"
@@ -189,22 +253,42 @@ export function PosCheckoutPage() {
         </div>
       </div>
 
-      {lastReceipt && (
+      {lastCheckout && (
         <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm text-emerald-900">
             <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
             <span>
-              Checkout completed. Receipt{' '}
-              <strong className="font-mono">{lastReceipt}</strong> recorded to your shift log.
+              Checkout completed ({formatCurrency(lastCheckout.netAmount)}). Receipt{' '}
+              <strong className="font-mono">{lastCheckout.receiptNumber}</strong> recorded.
+              {lastCheckout.pointsEarned > 0 && (
+                <span className="ml-1.5 font-semibold text-emerald-800">
+                  +{lastCheckout.pointsEarned} loyalty pt(s) credited!
+                </span>
+              )}
+              {lastCheckout.pointsRedeemed > 0 && (
+                <span className="ml-1.5 text-emerald-700">
+                  ({lastCheckout.pointsRedeemed} pt(s) redeemed)
+                </span>
+              )}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate('/shift-sales')}
-            className="text-xs font-medium text-emerald-800 hover:text-emerald-950 underline underline-offset-4"
-          >
-            View Shift History
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setViewReceiptModal(lastCheckout)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
+            >
+              <Receipt className="w-3.5 h-3.5" />
+              <span>View Digital Receipt</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/shift-sales')}
+              className="text-xs font-medium text-emerald-800 hover:text-emerald-950 underline underline-offset-4 whitespace-nowrap"
+            >
+              View Shift History
+            </button>
+          </div>
         </div>
       )}
 
@@ -256,7 +340,7 @@ export function PosCheckoutPage() {
                 : 'No medications match your search.'}
             </div>
           ) : (
-            <div className="divide-y divide-slate-200 max-h-[620px] overflow-y-auto">
+            <div className="divide-y divide-slate-200 max-h-[640px] overflow-y-auto">
               {filteredCatalog.map((med) => {
                 const expired = isExpired(med.expiryDate);
                 const days = getDaysUntilExpiry(med.expiryDate);
@@ -268,20 +352,31 @@ export function PosCheckoutPage() {
                     key={med.id}
                     className="px-4 py-3.5 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50/70"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-sm text-slate-900 truncate">
-                          {med.name}
-                        </span>
-                        <span className="text-xs text-slate-500 font-mono">
-                          {med.ndcCode}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        {med.genericName} · {med.classification || 'Branded (Rx)'} ·{' '}
-                        <span className={expired ? 'text-red-700 font-medium' : days <= 30 ? 'text-amber-700 font-medium' : ''}>
-                          Exp {med.expiryDate}
-                        </span>
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <DrugThumbnail imageUrl={med.imageUrl} alt={med.name} size="md" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-sm text-slate-900 truncate">
+                            {med.name}
+                          </span>
+                          <span className="text-xs text-slate-500 font-mono">
+                            {med.ndcCode}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5 truncate">
+                          {med.genericName} · {med.classification || 'Branded (Rx)'} ·{' '}
+                          <span
+                            className={
+                              expired
+                                ? 'text-red-700 font-medium'
+                                : days <= 30
+                                  ? 'text-amber-700 font-medium'
+                                  : ''
+                            }
+                          >
+                            Exp {med.expiryDate}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
@@ -336,9 +431,7 @@ export function PosCheckoutPage() {
           <div className="flex items-center justify-between pb-3 border-b border-slate-200">
             <div className="flex items-center gap-2">
               <ShoppingBag className="w-4 h-4 text-emerald-700" />
-              <h2 className="text-sm font-semibold text-slate-900">
-                Counter Basket
-              </h2>
+              <h2 className="text-sm font-semibold text-slate-900">Counter Basket</h2>
             </div>
             <span className="text-xs font-mono text-slate-500 tabular-nums">
               {cartTotals.units} unit(s)
@@ -346,22 +439,32 @@ export function PosCheckoutPage() {
           </div>
 
           {cartItems.length === 0 ? (
-            <div className="py-8 text-center text-xs text-slate-500">
+            <div className="py-6 text-center text-xs text-slate-500">
               Select medications from the catalog to build a dispensing receipt.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+            <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
               {cartItems.map(({ medication, qty }) => {
                 const retail = medication.retailPrice ?? medication.unitCost * 1.5;
                 return (
-                  <div key={medication.id} className="py-3 flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-slate-900 truncate">
-                        {medication.name}
-                      </p>
-                      <p className="text-xs font-mono text-slate-500 tabular-nums">
-                        {formatCurrency(retail)} × {qty}
-                      </p>
+                  <div
+                    key={medication.id}
+                    className="py-2.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <DrugThumbnail
+                        imageUrl={medication.imageUrl}
+                        alt={medication.name}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-slate-900 truncate">
+                          {medication.name}
+                        </p>
+                        <p className="text-xs font-mono text-slate-500 tabular-nums">
+                          {formatCurrency(retail)} × {qty}
+                        </p>
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -406,20 +509,153 @@ export function PosCheckoutPage() {
             </div>
           )}
 
-          <div className="space-y-3 pt-3 border-t border-slate-200">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Customer / Rx Reference
-              </label>
-              <input
-                type="text"
-                maxLength={120}
-                value={customerRef}
-                onChange={(e) => setCustomerRef(e.target.value)}
-                placeholder="Walk-in Customer or RX-84920"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
-              />
+          {/* Customer Loyalty QR Card Section */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                <Award className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>Valued Customer Loyalty Card (₱500+ = Points)</span>
+              </div>
+              {selectedCard && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCardId(null);
+                    setRedeemPointsInput(0);
+                  }}
+                  className="text-xs text-slate-500 hover:text-red-700 inline-flex items-center gap-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Clear</span>
+                </button>
+              )}
             </div>
+
+            {selectedCard ? (
+              <div className="rounded-lg border border-emerald-200 bg-white p-3 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 truncate">
+                      {selectedCard.fullName}
+                    </p>
+                    <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                      {selectedCard.cardNumber} · {selectedCard.tier}
+                    </p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-xs font-mono font-semibold text-emerald-700 tabular-nums shrink-0">
+                    {selectedCard.pointsBalance} pts
+                  </span>
+                </div>
+
+                {selectedCard.pointsBalance > 0 && cartTotals.amount >= 1 && (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <label className="text-[11px] font-medium text-slate-700">
+                      Redeem Points (₱1/pt):
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={0}
+                        max={maxRedeemable}
+                        value={appliedRedeemPoints}
+                        onChange={(e) =>
+                          setRedeemPointsInput(
+                            Math.max(0, Math.min(maxRedeemable, Math.round(Number(e.target.value))))
+                          )
+                        }
+                        className="w-16 text-right rounded border border-slate-300 px-2 py-1 text-xs font-mono tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRedeemPointsInput(maxRedeemable)}
+                        className="px-2 py-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded"
+                      >
+                        Max
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1 pt-1">
+                  <div className="h-1.5 w-full bg-slate-200 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        netPayable >= LOYALTY_MIN_PURCHASE_PHP
+                          ? 'bg-emerald-600'
+                          : 'bg-amber-500'
+                      }`}
+                      style={{ width: `${thresholdProgressPct}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    {netPayable >= LOYALTY_MIN_PURCHASE_PHP ? (
+                      <span className="text-emerald-700 font-medium">
+                        Qualifies! Customer will earn{' '}
+                        <strong className="font-mono">+{projectedEarnedPoints} pt(s)</strong> on
+                        this checkout.
+                      </span>
+                    ) : (
+                      <span>
+                        Add <strong className="font-mono">{formatCurrency(shortfallPhp)}</strong>{' '}
+                        more to reach ₱500.00 minimum for loyalty points.
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowScannerModal(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>Scan Card QR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowRegisterModal(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Register Card</span>
+                  </button>
+                </div>
+                {cartTotals.amount >= LOYALTY_MIN_PURCHASE_PHP ? (
+                  <p className="text-[11px] text-emerald-800 font-medium flex items-center gap-1.5">
+                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Basket is ₱500+! Scan a registered QR card or register customer to award{' '}
+                      <strong>+{calculateLoyaltyPoints(cartTotals.amount)} pts</strong>.
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Only customers with registered digital cards earn points on purchases worth ₱500.00 or more.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3 pt-3 border-t border-slate-200">
+            {!selectedCard && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Customer / Rx Reference
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={customerRef}
+                  onChange={(e) => setCustomerRef(e.target.value)}
+                  placeholder="Walk-in Customer or RX-84920"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+                />
+              </div>
+            )}
 
             <div>
               <span className="block text-xs font-medium text-slate-700 mb-1.5">
@@ -444,11 +680,28 @@ export function PosCheckoutPage() {
             </div>
           </div>
 
-          <div className="pt-4 border-t border-slate-200 space-y-3">
+          <div className="pt-4 border-t border-slate-200 space-y-2.5">
+            {appliedRedeemPoints > 0 && (
+              <>
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>Subtotal</span>
+                  <span className="font-mono tabular-nums">
+                    {formatCurrency(cartTotals.amount)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs text-emerald-700 font-medium">
+                  <span>Loyalty Points Redeemed ({appliedRedeemPoints} pts)</span>
+                  <span className="font-mono tabular-nums">
+                    -{formatCurrency(appliedRedeemPoints)}
+                  </span>
+                </div>
+              </>
+            )}
+
             <div className="flex items-center justify-between text-sm">
-              <span className="text-slate-600">Total Amount</span>
+              <span className="text-slate-600">Total Amount Due</span>
               <span className="text-lg font-semibold font-mono tabular-nums text-slate-900">
-                {formatCurrency(cartTotals.amount)}
+                {formatCurrency(netPayable)}
               </span>
             </div>
 
@@ -478,6 +731,44 @@ export function PosCheckoutPage() {
               actorName,
             });
           }}
+        />
+      )}
+
+      {showScannerModal && (
+        <QrScannerModal
+          cards={loyaltyCards}
+          onSelectCard={(card) => {
+            setSelectedCardId(card.id);
+            setRedeemPointsInput(0);
+          }}
+          onClose={() => setShowScannerModal(false)}
+        />
+      )}
+
+      {showRegisterModal && uid && (
+        <LoyaltyRegistrationModal
+          onClose={() => setShowRegisterModal(false)}
+          onSubmit={async (data) => {
+            const created = await createLoyaltyCard(data, uid, actorName);
+            setSelectedCardId(created.id);
+            setRedeemPointsInput(0);
+            setPreviewNewCard(created);
+          }}
+        />
+      )}
+
+      {previewNewCard && (
+        <DigitalLoyaltyCardModal
+          card={previewNewCard}
+          onClose={() => setPreviewNewCard(null)}
+        />
+      )}
+
+      {viewReceiptModal && (
+        <DigitalReceiptModal
+          receipt={viewReceiptModal.receipt}
+          fallbackIso={viewReceiptModal.checkedOutAtIso}
+          onClose={() => setViewReceiptModal(null)}
         />
       )}
     </AppShell>

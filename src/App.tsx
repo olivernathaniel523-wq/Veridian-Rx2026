@@ -10,6 +10,7 @@ import { DrugReferencePage } from './pages/DrugReferencePage';
 import { ExpiryMonitorPage } from './pages/ExpiryMonitorPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { LoginPage } from './pages/LoginPage';
+import { LoyaltyCardsPage } from './pages/LoyaltyCardsPage';
 import { MovementsPage } from './pages/MovementsPage';
 import { PharmacySettingsPage } from './pages/PharmacySettingsPage';
 import { PosCheckoutPage } from './pages/PosCheckoutPage';
@@ -169,6 +170,14 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <ShiftSalesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/loyalty"
+                element={
+                  <ProtectedRoute>
+                    <LoyaltyCardsPage />
                   </ProtectedRoute>
                 }
               />

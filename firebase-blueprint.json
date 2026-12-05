@@ -202,6 +202,11 @@
           "minLength": 1,
           "maxLength": 128
         },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120000
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -373,6 +378,30 @@
         "sellerRole": {
           "type": "string",
           "enum": ["staff", "admin"]
+        },
+        "loyaltyCardId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "loyaltyCardNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "pointsEarned": {
+          "type": "number"
+        },
+        "pointsRedeemed": {
+          "type": "number"
+        },
+        "subtotalAmount": {
+          "type": "number"
+        },
+        "lineItemsJson": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 8000
         },
         "createdAt": {
           "type": "string",
@@ -670,6 +699,11 @@
           "minLength": 0,
           "maxLength": 200
         },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120000
+        },
         "createdBy": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9_\\-]+$",
@@ -750,6 +784,104 @@
         "codeExpiresAtMs",
         "updatedAt"
       ]
+    },
+    "LoyaltyCard": {
+      "title": "LoyaltyCard",
+      "description": "Registered customer digital loyalty card with verified member information, QR identifier, and earned points balance.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "cardNumber": {
+          "type": "string",
+          "pattern": "^[A-Z0-9\\-]+$",
+          "minLength": 6,
+          "maxLength": 32
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "mobileNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 24
+        },
+        "email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "address": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 200
+        },
+        "birthdate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["Regular", "Senior / PWD", "VIP"]
+        },
+        "pointsBalance": {
+          "type": "number"
+        },
+        "lifetimeSpend": {
+          "type": "number"
+        },
+        "lifetimePointsEarned": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "inactive"]
+        },
+        "issuedByUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "issuedByName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "cardNumber",
+        "fullName",
+        "mobileNumber",
+        "email",
+        "address",
+        "birthdate",
+        "tier",
+        "pointsBalance",
+        "lifetimeSpend",
+        "lifetimePointsEarned",
+        "status",
+        "issuedByUid",
+        "issuedByName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -792,6 +924,10 @@
     "/userSecurity/{uid}": {
       "schema": { "$ref": "#/entities/UserSecurity" },
       "description": "Private per-user two-factor authentication settings and hashed Gmail OTP verification challenge."
+    },
+    "/loyaltyCards/{cardId}": {
+      "schema": { "$ref": "#/entities/LoyaltyCard" },
+      "description": "Registered customer digital loyalty cards with QR codes and point balances."
     }
   }
 }

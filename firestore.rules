@@ -99,7 +99,7 @@ service cloud.firestore {
           'id', 'name', 'genericName', 'ndcCode', 'classification', 'category',
           'dosageForm', 'manufacturer', 'batchNumber', 'expiryDate', 'quantity',
           'reorderThreshold', 'unit', 'unitCost', 'retailPrice', 'storageLocation',
-          'coldChain', 'supplierName', 'updatedBy', 'createdAt', 'updatedAt'
+          'coldChain', 'supplierName', 'imageUrl', 'updatedBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.id == medId &&
@@ -126,6 +126,7 @@ service cloud.firestore {
         data.storageLocation is string && data.storageLocation.size() >= 2 && data.storageLocation.size() <= 60 &&
         data.coldChain is bool &&
         data.supplierName is string && data.supplierName.size() >= 2 && data.supplierName.size() <= 80 &&
+        (!('imageUrl' in data.keys()) || (data.imageUrl is string && data.imageUrl.size() <= 120000)) &&
         isValidId(data.updatedBy) &&
         data.updatedBy == request.auth.uid &&
         data.createdAt is timestamp &&
@@ -169,7 +170,10 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'receiptNumber', 'customerRef', 'paymentMethod',
           'totalUnits', 'totalAmount', 'totalCost', 'itemSummary',
-          'status', 'sellerUid', 'sellerName', 'sellerRole', 'createdAt'
+          'status', 'sellerUid', 'sellerName', 'sellerRole',
+          'loyaltyCardId', 'loyaltyCardNumber', 'pointsEarned', 'pointsRedeemed',
+          'subtotalAmount', 'lineItemsJson',
+          'createdAt'
         ]) &&
         isValidId(data.id) &&
         data.id == saleId &&
@@ -185,6 +189,12 @@ service cloud.firestore {
         data.sellerUid == request.auth.uid &&
         data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 80 &&
         data.sellerRole in ['staff', 'admin'] &&
+        (!('loyaltyCardId' in data.keys()) || (data.loyaltyCardId is string && data.loyaltyCardId.size() <= 128)) &&
+        (!('loyaltyCardNumber' in data.keys()) || (data.loyaltyCardNumber is string && data.loyaltyCardNumber.size() <= 40)) &&
+        (!('pointsEarned' in data.keys()) || (data.pointsEarned is number && data.pointsEarned >= 0 && data.pointsEarned <= 100000)) &&
+        (!('pointsRedeemed' in data.keys()) || (data.pointsRedeemed is number && data.pointsRedeemed >= 0 && data.pointsRedeemed <= 100000)) &&
+        (!('subtotalAmount' in data.keys()) || (data.subtotalAmount is number && data.subtotalAmount >= 0 && data.subtotalAmount <= 1000000)) &&
+        (!('lineItemsJson' in data.keys()) || (data.lineItemsJson is string && data.lineItemsJson.size() <= 8000)) &&
         data.createdAt is timestamp;
     }
 
@@ -258,7 +268,7 @@ service cloud.firestore {
           'id', 'brandName', 'genericName', 'strength', 'skuCode', 'category',
           'classification', 'dosageForm', 'manufacturer', 'shelfLocation',
           'boxes', 'banigPerBox', 'pcsPerBanig', 'unit', 'unitCost', 'retailPrice',
-          'reorderThreshold', 'coldChain', 'isVitamin', 'tagsText',
+          'reorderThreshold', 'coldChain', 'isVitamin', 'tagsText', 'imageUrl',
           'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -288,6 +298,7 @@ service cloud.firestore {
         data.coldChain is bool &&
         data.isVitamin is bool &&
         data.tagsText is string && data.tagsText.size() <= 200 &&
+        (!('imageUrl' in data.keys()) || (data.imageUrl is string && data.imageUrl.size() <= 120000)) &&
         isValidId(data.createdBy) &&
         data.createdBy == request.auth.uid &&
         data.createdAt is timestamp &&
@@ -309,6 +320,36 @@ service cloud.firestore {
         data.pendingCodeHash is string && data.pendingCodeHash.size() <= 128 &&
         data.pendingPurpose in ['', 'enable', 'login'] &&
         data.codeExpiresAtMs is number && data.codeExpiresAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLoyaltyCard(data, cardId) {
+      return data.keys().hasAll([
+          'id', 'cardNumber', 'fullName', 'mobileNumber', 'email', 'address',
+          'birthdate', 'tier', 'pointsBalance', 'lifetimeSpend', 'lifetimePointsEarned',
+          'status', 'issuedByUid', 'issuedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'cardNumber', 'fullName', 'mobileNumber', 'email', 'address',
+          'birthdate', 'tier', 'pointsBalance', 'lifetimeSpend', 'lifetimePointsEarned',
+          'status', 'issuedByUid', 'issuedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == cardId &&
+        data.cardNumber is string && data.cardNumber.size() >= 6 && data.cardNumber.size() <= 32 && data.cardNumber.matches('^[A-Z0-9\\-]+$') &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.mobileNumber is string && data.mobileNumber.size() >= 6 && data.mobileNumber.size() <= 24 &&
+        data.email is string && data.email.size() <= 160 &&
+        data.address is string && data.address.size() >= 4 && data.address.size() <= 200 &&
+        data.birthdate is string && (data.birthdate == '' || (data.birthdate.size() == 10 && data.birthdate.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
+        data.tier in ['Regular', 'Senior / PWD', 'VIP'] &&
+        data.pointsBalance is number && data.pointsBalance >= 0 && data.pointsBalance <= 1000000 &&
+        data.lifetimeSpend is number && data.lifetimeSpend >= 0 && data.lifetimeSpend <= 100000000 &&
+        data.lifetimePointsEarned is number && data.lifetimePointsEarned >= 0 && data.lifetimePointsEarned <= 10000000 &&
+        data.status in ['active', 'inactive'] &&
+        isValidId(data.issuedByUid) &&
+        data.issuedByName is string && data.issuedByName.size() >= 2 && data.issuedByName.size() <= 80 &&
+        data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
@@ -492,6 +533,37 @@ service cloud.firestore {
         isValidUserSecurity(incoming(), uid) &&
         incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    match /loyaltyCards/{cardId} {
+      allow get: if isValidId(cardId) && isActiveMember();
+      allow list: if isActiveMember();
+      allow create: if isActiveMember() && isValidId(cardId) &&
+        isValidLoyaltyCard(incoming(), cardId) &&
+        incoming().issuedByUid == request.auth.uid &&
+        incoming().status == 'active' &&
+        incoming().pointsBalance == 0 &&
+        incoming().lifetimeSpend == 0 &&
+        incoming().lifetimePointsEarned == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isActiveMember() && isValidId(cardId) &&
+        isValidLoyaltyCard(incoming(), cardId) &&
+        incoming().id == existing().id &&
+        incoming().cardNumber == existing().cardNumber &&
+        incoming().issuedByUid == existing().issuedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isActiveUser() &&
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pointsBalance', 'lifetimeSpend', 'lifetimePointsEarned', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(cardId);
     }
   }
 }

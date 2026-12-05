@@ -57,6 +57,7 @@ export interface Medication {
   storageLocation: string;
   coldChain: boolean;
   supplierName: string;
+  imageUrl?: string;
   updatedBy: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -82,6 +83,14 @@ export interface StockMovement {
 
 export type PaymentMethod = 'Cash' | 'Card' | 'Insurance';
 
+export interface SaleLineItem {
+  name: string;
+  ndcCode: string;
+  qty: number;
+  unitPrice: number;
+  lineTotal: number;
+}
+
 export interface SaleReceipt {
   id: string;
   receiptNumber: string;
@@ -90,12 +99,39 @@ export interface SaleReceipt {
   totalUnits: number;
   totalAmount: number;
   totalCost: number;
+  subtotalAmount?: number;
+  lineItemsJson?: string;
   itemSummary: string;
   status: 'Completed';
   sellerUid: string;
   sellerName: string;
   sellerRole: UserRole;
+  loyaltyCardId?: string;
+  loyaltyCardNumber?: string;
+  pointsEarned?: number;
+  pointsRedeemed?: number;
   createdAt?: Timestamp;
+}
+
+export type LoyaltyTier = 'Regular' | 'Senior / PWD' | 'VIP';
+
+export interface LoyaltyCard {
+  id: string;
+  cardNumber: string;
+  fullName: string;
+  mobileNumber: string;
+  email: string;
+  address: string;
+  birthdate: string;
+  tier: LoyaltyTier;
+  pointsBalance: number;
+  lifetimeSpend: number;
+  lifetimePointsEarned: number;
+  status: 'active' | 'inactive';
+  issuedByUid: string;
+  issuedByName: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
 }
 
 export type RestockUrgency = 'routine' | 'urgent' | 'critical';

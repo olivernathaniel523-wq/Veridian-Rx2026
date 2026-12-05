@@ -14,6 +14,7 @@ import {
 import { useAuth } from './AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { DRUG_REFERENCE_CATALOG, type DrugReferenceItem } from '../lib/drugReference';
+import { sanitizeDrugImageUrl } from '../lib/imageUtils';
 import { clampText, sanitizeId } from '../lib/validation';
 import type {
   DosageForm,
@@ -41,13 +42,14 @@ export interface DrugReferenceInput {
   coldChain: boolean;
   isVitamin: boolean;
   tagsText: string;
+  imageUrl?: string;
 }
 
 interface DrugReferenceContextValue {
   references: DrugReferenceItem[];
   customReferences: DrugReferenceItem[];
   loading: boolean;
-  addReference: (input: DrugReferenceInput) => Promise<void>;
+  addReference: (input: DrugReferenceInput, customId?: string) => Promise<void>;
   updateReference: (id: string, input: DrugReferenceInput) => Promise<void>;
   removeReference: (id: string) => Promise<void>;
 }
@@ -106,6 +108,7 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
             coldChain: Boolean(data.coldChain),
             isVitamin: Boolean(data.isVitamin),
             isCustom: true,
+            imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : '',
             tags: tagsText
               .split(',')
               .map((t) => t.trim())
@@ -125,19 +128,21 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
   }, [canRead]);
 
   const references = useMemo(() => {
+    const customIds = new Set(customReferences.map((c) => c.id));
     const customSkus = new Set(customReferences.map((c) => c.skuCode.toLowerCase()));
     const builtIns = DRUG_REFERENCE_CATALOG.filter(
-      (item) => !customSkus.has(item.skuCode.toLowerCase())
+      (item) => !customIds.has(item.id) && !customSkus.has(item.skuCode.toLowerCase())
     );
     return [...customReferences, ...builtIns];
   }, [customReferences]);
 
-  async function addReference(input: DrugReferenceInput) {
+  async function addReference(input: DrugReferenceInput, customId?: string) {
     const uid = firebaseUser?.uid;
     if (!uid) throw new Error('Authentication required.');
 
     const ref = doc(collection(db, 'drugReferences'));
-    const refId = sanitizeId(ref.id);
+    const refId = sanitizeId(customId || ref.id);
+    const cleanImageUrl = sanitizeDrugImageUrl(input.imageUrl);
     const payload = {
       id: refId,
       brandName: clampText(input.brandName, 120),
@@ -159,6 +164,7 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
       coldChain: Boolean(input.coldChain),
       isVitamin: Boolean(input.isVitamin),
       tagsText: clampText(input.tagsText, 200),
+      ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
       createdBy: uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -175,6 +181,7 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
     const uid = firebaseUser?.uid;
     if (!uid) throw new Error('Authentication required.');
     const cleanId = sanitizeId(id);
+    const cleanImageUrl = sanitizeDrugImageUrl(input.imageUrl);
 
     try {
       await updateDoc(doc(db, 'drugReferences', cleanId), {
@@ -197,6 +204,7 @@ export function DrugReferenceProvider({ children }: { children: React.ReactNode 
         coldChain: Boolean(input.coldChain),
         isVitamin: Boolean(input.isVitamin),
         tagsText: clampText(input.tagsText, 200),
+        imageUrl: cleanImageUrl,
         createdBy: uid,
         updatedAt: serverTimestamp(),
       });

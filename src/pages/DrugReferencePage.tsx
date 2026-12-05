@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import {
   BookOpen,
   CheckCircle2,
-  CopyPlus,
   Pencil,
   Plus,
   Search,
@@ -12,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { DrugImagePicker, DrugThumbnail } from '../components/DrugThumbnail';
 import { MedicationFormModal } from '../components/InventoryModals';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -37,12 +37,10 @@ type FilterTab = 'all' | 'custom' | 'vitamins' | 'otc' | 'rx';
 
 function ReferenceFormModal({
   initial,
-  isDuplicateFromBuiltIn,
   onClose,
   onSubmit,
 }: {
   initial?: DrugReferenceItem | null;
-  isDuplicateFromBuiltIn?: boolean;
   onClose: () => void;
   onSubmit: (data: DrugReferenceInput) => Promise<void>;
 }) {
@@ -83,6 +81,7 @@ function ReferenceFormModal({
   const [coldChain, setColdChain] = useState(initial?.coldChain ?? false);
   const [isVitamin, setIsVitamin] = useState(initial?.isVitamin ?? false);
   const [tagsText, setTagsText] = useState(initial?.tags.join(', ') ?? '');
+  const [imageUrl, setImageUrl] = useState(initial?.imageUrl ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -129,6 +128,7 @@ function ReferenceFormModal({
         coldChain,
         isVitamin,
         tagsText,
+        imageUrl,
       });
       onClose();
     } catch (err) {
@@ -147,11 +147,7 @@ function ReferenceFormModal({
         <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-slate-200 sticky top-0 bg-white z-10">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
-              {initial && !isDuplicateFromBuiltIn
-                ? 'Edit Drug Reference'
-                : isDuplicateFromBuiltIn
-                  ? 'Customize Reference Template'
-                  : 'Add Drug to Auto-Fill Reference'}
+              {initial ? 'Edit Drug Reference & Photo' : 'Add Drug to Auto-Fill Reference'}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Saved templates appear immediately inside Search Drug Reference to Auto-Fill.
@@ -173,6 +169,12 @@ function ReferenceFormModal({
               {error}
             </div>
           )}
+
+          <DrugImagePicker
+            imageUrl={imageUrl}
+            onChange={setImageUrl}
+            label="Drug Product Image (Saved to Reference & Auto-Fill)"
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
@@ -516,8 +518,8 @@ function ReferenceFormModal({
             >
               {busy
                 ? 'Saving...'
-                : initial && !isDuplicateFromBuiltIn
-                  ? 'Save Reference'
+                : initial
+                  ? 'Save Changes'
                   : 'Save to Auto-Fill'}
             </button>
           </div>
@@ -543,7 +545,7 @@ export function DrugReferencePage() {
   const [showAddRefModal, setShowAddRefModal] = useState(false);
   const [editRefTarget, setEditRefTarget] = useState<{
     item: DrugReferenceItem;
-    duplicateBuiltIn: boolean;
+    overrideBuiltIn: boolean;
   } | null>(null);
   const [prefillBatchItem, setPrefillBatchItem] = useState<DrugReferenceItem | null>(
     null
@@ -755,27 +757,42 @@ export function DrugReferencePage() {
                       className="hover:bg-slate-50/80 transition-colors"
                     >
                       <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-semibold text-slate-900">
-                            {item.brandName}
-                          </span>
-                          {item.isCustom && (
-                            <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
-                              Custom
-                            </span>
-                          )}
-                          {item.isVitamin && (
-                            <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                              Vitamin
-                            </span>
-                          )}
+                        <div className="flex items-start gap-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditRefTarget({ item, overrideBuiltIn: !item.isCustom })
+                            }
+                            className="shrink-0 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700/40"
+                            title="Edit drug & add photo"
+                            aria-label={`Edit photo for ${item.brandName}`}
+                          >
+                            <DrugThumbnail imageUrl={item.imageUrl} alt={item.brandName} size="md" />
+                          </button>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-semibold text-slate-900">
+                                {item.brandName}
+                              </span>
+                              {item.isCustom && (
+                                <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                  Custom
+                                </span>
+                              )}
+                              {item.isVitamin && (
+                                <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                  Vitamin
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {item.genericName} · {item.strength} · {item.dosageForm}
+                            </p>
+                            <p className="text-xs font-medium text-emerald-700 mt-0.5">
+                              {item.classification} · {item.category}
+                            </p>
+                          </div>
                         </div>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {item.genericName} · {item.strength} · {item.dosageForm}
-                        </p>
-                        <p className="text-xs font-medium text-emerald-700 mt-0.5">
-                          {item.classification} · {item.category}
-                        </p>
                       </td>
 
                       <td className="py-3.5 px-4">
@@ -817,44 +834,32 @@ export function DrugReferencePage() {
                             <span>Use in Batch</span>
                           </button>
 
-                          {item.isCustom ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEditRefTarget({ item, duplicateBuiltIn: false })
-                                }
-                                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md"
-                                title="Edit custom reference"
-                                aria-label={`Edit ${item.brandName}`}
-                              >
-                                <Pencil className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void removeReference(item.id).then(() =>
-                                    notify(`Removed "${item.brandName}" from Drug Reference.`)
-                                  )
-                                }
-                                className="p-1.5 text-slate-400 hover:text-red-700 rounded-md"
-                                title="Delete custom reference"
-                                aria-label={`Delete ${item.brandName}`}
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </>
-                          ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditRefTarget({ item, overrideBuiltIn: !item.isCustom })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-md whitespace-nowrap"
+                            title="Edit drug details & add photo"
+                            aria-label={`Edit ${item.brandName}`}
+                          >
+                            <Pencil className="w-3.5 h-3.5 shrink-0" />
+                            <span>Edit / Pic</span>
+                          </button>
+
+                          {item.isCustom && (
                             <button
                               type="button"
                               onClick={() =>
-                                setEditRefTarget({ item, duplicateBuiltIn: true })
+                                void removeReference(item.id).then(() =>
+                                  notify(`Removed custom entry for "${item.brandName}".`)
+                                )
                               }
-                              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md"
-                              title="Customize & save copy to database"
-                              aria-label={`Customize ${item.brandName}`}
+                              className="p-1.5 text-slate-400 hover:text-red-700 rounded-md"
+                              title="Delete custom entry / revert template"
+                              aria-label={`Delete ${item.brandName}`}
                             >
-                              <CopyPlus className="w-4 h-4" />
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           )}
                         </div>
@@ -881,15 +886,14 @@ export function DrugReferencePage() {
       {editRefTarget && (
         <ReferenceFormModal
           initial={editRefTarget.item}
-          isDuplicateFromBuiltIn={editRefTarget.duplicateBuiltIn}
           onClose={() => setEditRefTarget(null)}
           onSubmit={async (data) => {
-            if (editRefTarget.duplicateBuiltIn) {
-              await addReference(data);
-              notify(`Saved customized reference for "${data.brandName}".`);
+            if (editRefTarget.overrideBuiltIn) {
+              await addReference(data, editRefTarget.item.id);
+              notify(`Saved updates & photo for "${data.brandName}".`);
             } else {
               await updateReference(editRefTarget.item.id, data);
-              notify(`Updated "${data.brandName}" reference template.`);
+              notify(`Updated "${data.brandName}" reference & photo.`);
             }
           }}
         />

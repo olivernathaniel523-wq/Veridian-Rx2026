@@ -7,6 +7,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { DrugThumbnail } from '../components/DrugThumbnail';
 import {
   MedicationFormModal,
   StockAdjustModal,
@@ -191,16 +192,21 @@ export function InventoryPage() {
     return (
       <tr key={med.id} className="hover:bg-slate-50/80 transition-colors">
         <td className="py-3.5 px-4">
-          <div className="font-semibold text-slate-900">{med.name}</div>
-          <div className="text-xs text-slate-500 mt-0.5">
-            {med.genericName} · {med.dosageForm} · {med.category}
-          </div>
-          <div
-            className={`text-xs font-medium mt-0.5 ${
-              cls.includes('Rx') ? 'text-emerald-700' : 'text-teal-700'
-            }`}
-          >
-            {cls}
+          <div className="flex items-start gap-3">
+            <DrugThumbnail imageUrl={med.imageUrl} alt={med.name} size="md" />
+            <div className="min-w-0">
+              <div className="font-semibold text-slate-900">{med.name}</div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                {med.genericName} · {med.dosageForm} · {med.category}
+              </div>
+              <div
+                className={`text-xs font-medium mt-0.5 ${
+                  cls.includes('Rx') ? 'text-emerald-700' : 'text-teal-700'
+                }`}
+              >
+                {cls}
+              </div>
+            </div>
           </div>
         </td>
         <td className="py-3.5 px-4">

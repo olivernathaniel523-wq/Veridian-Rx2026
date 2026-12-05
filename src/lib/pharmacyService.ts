@@ -8,10 +8,18 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { clampText, sanitizeId } from './validation';
+import { sanitizeDrugImageUrl } from './imageUtils';
+import {
+  calculateLoyaltyPoints,
+  clampText,
+  EXPIRY_DATE_PATTERN,
+  sanitizeId,
+} from './validation';
 import type {
   DosageForm,
   DrugClassification,
+  LoyaltyCard,
+  LoyaltyTier,
   Medication,
   MedicationCategory,
   MovementType,
@@ -19,6 +27,8 @@ import type {
   RestockRequest,
   RestockStatus,
   RestockUrgency,
+  SaleLineItem,
+  SaleReceipt,
   Supplier,
   UserProfile,
   UserRole,
@@ -43,6 +53,7 @@ export interface MedicationInput {
   storageLocation: string;
   coldChain: boolean;
   supplierName: string;
+  imageUrl?: string;
 }
 
 export async function createMedication(
@@ -51,6 +62,7 @@ export async function createMedication(
 ): Promise<string> {
   const medRef = doc(collection(db, 'medications'));
   const medId = sanitizeId(medRef.id);
+  const cleanImageUrl = sanitizeDrugImageUrl(input.imageUrl);
   const payload = {
     id: medId,
     name: clampText(input.name, 120),
@@ -70,6 +82,7 @@ export async function createMedication(
     storageLocation: clampText(input.storageLocation, 60),
     coldChain: Boolean(input.coldChain),
     supplierName: clampText(input.supplierName, 80),
+    ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
     updatedBy: actorUid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -89,6 +102,7 @@ export async function updateMedication(
   actorUid: string
 ): Promise<void> {
   const cleanId = sanitizeId(medId);
+  const cleanImageUrl = sanitizeDrugImageUrl(input.imageUrl);
   try {
     await updateDoc(doc(db, 'medications', cleanId), {
       name: clampText(input.name, 120),
@@ -108,6 +122,7 @@ export async function updateMedication(
       storageLocation: clampText(input.storageLocation, 60),
       coldChain: Boolean(input.coldChain),
       supplierName: clampText(input.supplierName, 80),
+      imageUrl: cleanImageUrl,
       updatedBy: actorUid,
       updatedAt: serverTimestamp(),
     });
@@ -193,6 +208,15 @@ export async function recordStockMovement(params: {
   }
 }
 
+export interface PosCheckoutResult {
+  receiptNumber: string;
+  netAmount: number;
+  pointsEarned: number;
+  pointsRedeemed: number;
+  receipt: SaleReceipt;
+  checkedOutAtIso: string;
+}
+
 export async function completePosCheckout(params: {
   items: Array<{ medication: Medication; qty: number }>;
   customerRef: string;
@@ -200,10 +224,24 @@ export async function completePosCheckout(params: {
   sellerUid: string;
   sellerName: string;
   sellerRole: UserRole;
-}): Promise<string> {
-  const { items, customerRef, paymentMethod, sellerUid, sellerName, sellerRole } = params;
+  loyaltyCard?: LoyaltyCard | null;
+  redeemPoints?: number;
+}): Promise<PosCheckoutResult> {
+  const {
+    items,
+    customerRef,
+    paymentMethod,
+    sellerUid,
+    sellerName,
+    sellerRole,
+    loyaltyCard,
+    redeemPoints = 0,
+  } = params;
   if (items.length === 0) {
     throw new Error('Add at least one medication to complete checkout.');
+  }
+  if (loyaltyCard && loyaltyCard.status !== 'active') {
+    throw new Error('Selected loyalty card is inactive and cannot earn or redeem points.');
   }
 
   const now = new Date();
@@ -215,9 +253,10 @@ export async function completePosCheckout(params: {
   const saleId = sanitizeId(saleRef.id);
 
   let totalUnits = 0;
-  let totalAmount = 0;
+  let grossAmount = 0;
   let totalCost = 0;
   const summaryParts: string[] = [];
+  const lineItems: SaleLineItem[] = [];
 
   const batch = writeBatch(db);
 
@@ -230,11 +269,19 @@ export async function completePosCheckout(params: {
     }
 
     const nextQty = item.medication.quantity - qty;
-    const retail = item.medication.retailPrice ?? item.medication.unitCost * 1.4;
+    const retail = Number((item.medication.retailPrice ?? item.medication.unitCost * 1.4).toFixed(2));
+    const lineTotal = Number((qty * retail).toFixed(2));
     totalUnits += qty;
-    totalAmount += qty * retail;
+    grossAmount += lineTotal;
     totalCost += qty * item.medication.unitCost;
     summaryParts.push(`${item.medication.name} x${qty}`);
+    lineItems.push({
+      name: clampText(item.medication.name, 80),
+      ndcCode: clampText(item.medication.ndcCode, 32),
+      qty,
+      unitPrice: retail,
+      lineTotal,
+    });
 
     batch.update(doc(db, 'medications', item.medication.id), {
       quantity: nextQty,
@@ -253,7 +300,10 @@ export async function completePosCheckout(params: {
       quantityDelta: -qty,
       previousQuantity: item.medication.quantity,
       newQuantity: nextQty,
-      referenceNote: clampText(`${receiptNumber} · ${customerRef}`, 200),
+      referenceNote: clampText(
+        `${receiptNumber} · ${loyaltyCard ? loyaltyCard.fullName : customerRef}`,
+        200
+      ),
       performedByUid: sellerUid,
       performedByName: clampText(sellerName, 80),
       performedByRole: sellerRole,
@@ -261,27 +311,190 @@ export async function completePosCheckout(params: {
     });
   }
 
-  batch.set(saleRef, {
+  const safePointsRedeemed = loyaltyCard
+    ? Math.max(
+        0,
+        Math.min(
+          Math.floor(redeemPoints),
+          Math.floor(loyaltyCard.pointsBalance),
+          Math.floor(grossAmount)
+        )
+      )
+    : 0;
+  const subtotalAmount = Number(grossAmount.toFixed(2));
+  const netAmount = Number(Math.max(0, subtotalAmount - safePointsRedeemed).toFixed(2));
+  const pointsEarned = loyaltyCard ? calculateLoyaltyPoints(netAmount) : 0;
+
+  if (loyaltyCard) {
+    const nextBalance = Math.max(
+      0,
+      Math.min(1_000_000, loyaltyCard.pointsBalance - safePointsRedeemed + pointsEarned)
+    );
+    batch.update(doc(db, 'loyaltyCards', loyaltyCard.id), {
+      pointsBalance: nextBalance,
+      lifetimeSpend: Number((loyaltyCard.lifetimeSpend + netAmount).toFixed(2)),
+      lifetimePointsEarned: loyaltyCard.lifetimePointsEarned + pointsEarned,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const resolvedCustomerRef = loyaltyCard
+    ? clampText(`${loyaltyCard.fullName} (${loyaltyCard.cardNumber})`, 120)
+    : clampText(customerRef || 'Walk-in Customer', 120);
+
+  let serializedLines = JSON.stringify(lineItems);
+  if (serializedLines.length > 8000) {
+    serializedLines = JSON.stringify(lineItems.slice(0, 40));
+  }
+
+  const saleBase = {
     id: saleId,
     receiptNumber,
-    customerRef: clampText(customerRef || 'Walk-in Customer', 120),
+    customerRef: resolvedCustomerRef,
     paymentMethod,
     totalUnits,
-    totalAmount: Number(totalAmount.toFixed(2)),
+    totalAmount: netAmount,
     totalCost: Number(totalCost.toFixed(2)),
+    subtotalAmount,
+    lineItemsJson: serializedLines,
     itemSummary: clampText(summaryParts.join(', '), 240),
-    status: 'Completed',
+    status: 'Completed' as const,
     sellerUid,
     sellerName: clampText(sellerName, 80),
     sellerRole,
+    ...(loyaltyCard
+      ? {
+          loyaltyCardId: loyaltyCard.id,
+          loyaltyCardNumber: loyaltyCard.cardNumber,
+          pointsEarned,
+          pointsRedeemed: safePointsRedeemed,
+        }
+      : {}),
+  };
+
+  batch.set(saleRef, {
+    ...saleBase,
     createdAt: serverTimestamp(),
   });
 
   try {
     await batch.commit();
-    return receiptNumber;
+    return {
+      receiptNumber,
+      netAmount,
+      pointsEarned,
+      pointsRedeemed: safePointsRedeemed,
+      receipt: saleBase,
+      checkedOutAtIso: now.toISOString(),
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `sales/${saleId}`);
+  }
+}
+
+export interface LoyaltyCardInput {
+  fullName: string;
+  mobileNumber: string;
+  email: string;
+  address: string;
+  birthdate: string;
+  tier: LoyaltyTier;
+}
+
+export async function createLoyaltyCard(
+  input: LoyaltyCardInput,
+  actorUid: string,
+  actorName: string
+): Promise<LoyaltyCard> {
+  const fullName = clampText(input.fullName, 100);
+  const mobileNumber = clampText(input.mobileNumber, 24);
+  const address = clampText(input.address, 200);
+  const email = clampText(input.email, 160);
+  const birthdate = input.birthdate.trim();
+
+  if (fullName.length < 2) {
+    throw new Error('Customer full name must be at least 2 characters.');
+  }
+  if (mobileNumber.length < 6) {
+    throw new Error('Enter a valid customer mobile number (at least 6 digits).');
+  }
+  if (address.length < 4) {
+    throw new Error('Enter the customer residential address (at least 4 characters).');
+  }
+  if (birthdate && !EXPIRY_DATE_PATTERN.test(birthdate)) {
+    throw new Error('Birthdate must use YYYY-MM-DD format.');
+  }
+
+  const cardRef = doc(collection(db, 'loyaltyCards'));
+  const cardId = sanitizeId(cardRef.id);
+  const suffix = String(Math.floor(100000 + Math.random() * 900000));
+  const cardNumber = `VRX-MEM-${suffix}`;
+
+  const payload = {
+    id: cardId,
+    cardNumber,
+    fullName,
+    mobileNumber,
+    email,
+    address,
+    birthdate,
+    tier: input.tier,
+    pointsBalance: 0,
+    lifetimeSpend: 0,
+    lifetimePointsEarned: 0,
+    status: 'active' as const,
+    issuedByUid: actorUid,
+    issuedByName: clampText(actorName || 'Pharmacy Staff', 80),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(cardRef, payload);
+    return {
+      ...payload,
+      createdAt: undefined,
+      updatedAt: undefined,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `loyaltyCards/${cardId}`);
+  }
+}
+
+export async function updateLoyaltyCardDetails(
+  cardId: string,
+  input: LoyaltyCardInput & { status: 'active' | 'inactive' }
+): Promise<void> {
+  const cleanId = sanitizeId(cardId);
+  const birthdate = input.birthdate.trim();
+  if (birthdate && !EXPIRY_DATE_PATTERN.test(birthdate)) {
+    throw new Error('Birthdate must use YYYY-MM-DD format.');
+  }
+  try {
+    await updateDoc(doc(db, 'loyaltyCards', cleanId), {
+      fullName: clampText(input.fullName, 100),
+      mobileNumber: clampText(input.mobileNumber, 24),
+      email: clampText(input.email, 160),
+      address: clampText(input.address, 200),
+      birthdate,
+      tier: input.tier,
+      status: input.status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `loyaltyCards/${cleanId}`);
+  }
+}
+
+export async function toggleLoyaltyCardStatus(card: LoyaltyCard): Promise<void> {
+  const nextStatus = card.status === 'active' ? 'inactive' : 'active';
+  try {
+    await updateDoc(doc(db, 'loyaltyCards', card.id), {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `loyaltyCards/${card.id}`);
   }
 }
 
