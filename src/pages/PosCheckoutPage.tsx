@@ -427,12 +427,6 @@ export function PosCheckoutPage() {
 
   async function handleCheckout() {
     if (!uid || cartItems.length === 0) return;
-    if (hasRxItems && !selectedRx) {
-      setErrorMsg(
-        'Prescription verification required: attach a verified Rx before dispensing Branded (Rx) medications.'
-      );
-      return;
-    }
     setErrorMsg(null);
     setSubmitting(true);
     try {
@@ -1476,131 +1470,7 @@ export function PosCheckoutPage() {
             </div>
           </div>
 
-          {/* Prescription (Rx) Verification Card */}
-          <div
-            className={`rounded-xl border p-3.5 space-y-2.5 ${
-              selectedRx
-                ? 'border-emerald-300 bg-emerald-50/50'
-                : hasRxItems
-                  ? 'border-amber-300 bg-amber-50/60'
-                  : 'border-slate-200 bg-slate-50/70'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                {selectedRx ? (
-                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                ) : (
-                  <FileCheck2
-                    className={`w-4 h-4 shrink-0 ${
-                      hasRxItems ? 'text-amber-700' : 'text-slate-600'
-                    }`}
-                  />
-                )}
-                <span>
-                  Prescription (Rx) Verification
-                  {hasRxItems && !selectedRx ? ' · Required' : ''}
-                </span>
-              </div>
-              {selectedRx ? (
-                <button
-                  type="button"
-                  onClick={() => setSelectedRxId(null)}
-                  className="text-xs text-slate-500 hover:text-red-700 inline-flex items-center gap-1"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Detach</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowRxModal(true)}
-                  className="text-xs font-medium text-emerald-800 hover:text-emerald-950 underline underline-offset-4 whitespace-nowrap"
-                >
-                  + Log New Rx
-                </button>
-              )}
-            </div>
 
-            {selectedRx ? (
-              <div className="rounded-lg border border-emerald-200 bg-white p-3 space-y-1 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-bold text-emerald-800">
-                    {selectedRx.rxNumber}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[11px] font-medium text-emerald-800">
-                    Verified Rx
-                  </span>
-                </div>
-                <p className="font-medium text-slate-900">
-                  Patient: {selectedRx.patientName}
-                </p>
-                <p className="text-[11px] text-slate-600">
-                  {selectedRx.prescriberName} · PRC {selectedRx.prcLicenseNo}
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {hasRxItems && (
-                  <p className="text-[11px] text-amber-900 leading-relaxed">
-                    Basket contains <strong>Branded (Rx)</strong> medicine. Attach a verified prescription below or log one for pharmacist approval.
-                  </p>
-                )}
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={rxSearch}
-                    onChange={(e) => setRxSearch(e.target.value)}
-                    placeholder="Search verified Rx #, patient, or doctor..."
-                    className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
-                  />
-                </div>
-                {matchingVerifiedRx.length > 0 ? (
-                  <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 max-h-32 overflow-y-auto">
-                    {matchingVerifiedRx.map((rx) => (
-                      <button
-                        key={rx.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedRxId(rx.id);
-                          setRxSearch('');
-                        }}
-                        className="w-full text-left px-3 py-2 hover:bg-emerald-50/70 transition-colors flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-mono font-semibold text-slate-900 truncate">
-                            {rx.rxNumber} · {rx.patientName}
-                          </p>
-                          <p className="text-[11px] text-slate-500 truncate">
-                            {rx.medicationSummary}
-                          </p>
-                        </div>
-                        <span className="text-[11px] font-medium text-emerald-700 shrink-0">
-                          Attach
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-500 flex items-center justify-between gap-2">
-                    <span>
-                      {pendingRxCount > 0
-                        ? `${pendingRxCount} Rx pending pharmacist review.`
-                        : 'No verified Rx available yet.'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => navigate('/rx-verification')}
-                      className="text-emerald-700 font-medium hover:underline whitespace-nowrap"
-                    >
-                      Open Rx Queue
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
 
           <div className="space-y-3 pt-3 border-t border-slate-200">
             {!selectedCard && (
@@ -1667,15 +1537,9 @@ export function PosCheckoutPage() {
               </span>
             </div>
 
-            {hasRxItems && !selectedRx && (
-              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                Attach a verified Prescription (Rx) above before dispensing Rx medications.
-              </p>
-            )}
-
             <button
               type="button"
-              disabled={cartItems.length === 0 || submitting || (hasRxItems && !selectedRx)}
+              disabled={cartItems.length === 0 || submitting}
               onClick={() => void handleCheckout()}
               className="w-full py-2.5 px-4 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 transition-colors"
             >
