@@ -1,182 +1,172 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
-  collection,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-} from 'firebase/firestore';
-import {
-  AlertCircle,
-  CheckCircle2,
-  Download,
-  PackagePlus,
+  Building2,
   Pencil,
   Plus,
   Search,
-  Snowflake,
   Trash2,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import {
-  DispenseModal,
   MedicationFormModal,
-  RestockRequestModal,
   StockAdjustModal,
 } from '../components/InventoryModals';
 import { useAuth } from '../context/AuthContext';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { useInventory } from '../context/InventoryContext';
 import {
   createMedication,
-  createRestockRequest,
   deleteMedication,
   recordStockMovement,
   seedSampleFormulary,
   updateMedication,
 } from '../lib/pharmacyService';
 import {
+  calculateMarginPct,
+  DRUG_CLASSIFICATIONS,
   formatCurrency,
+  getDaysUntilExpiry,
   getStockStatus,
   isExpired,
   isExpiringSoon,
+  isExpiringWithinYear,
   MEDICATION_CATEGORIES,
 } from '../lib/validation';
 import type { Medication } from '../types/pharmacy';
 
-type FilterTab = 'all' | 'low' | 'expiring' | 'cold';
+type ViewMode = 'batches' | 'manufacturer';
+type StatusFilter = 'all' | 'expired' | 'exp30' | 'exp12m' | 'low' | 'healthy';
 
 export function InventoryPage() {
-  const { authReady, firebaseUser, profile, effectiveRole } = useAuth();
-  const [medications, setMedications] = useState<Medication[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<string>('All');
-  const [statusTab, setStatusTab] = useState<FilterTab>('all');
+  const { firebaseUser } = useAuth();
+  const { medications, loading, expiredMeds, expiring30Meds, lowStockMeds } =
+    useInventory();
 
-  const [dispenseTarget, setDispenseTarget] = useState<Medication | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>('batches');
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [classificationFilter, setClassificationFilter] = useState('All');
+  const [manufacturerFilter, setManufacturerFilter] = useState('All');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+
   const [adjustTarget, setAdjustTarget] = useState<Medication | null>(null);
-  const [restockTarget, setRestockTarget] = useState<Medication | null>(null);
   const [editTarget, setEditTarget] = useState<Medication | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [busyQuickId, setBusyQuickId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const isAdminView = effectiveRole === 'admin';
   const uid = firebaseUser?.uid;
 
-  useEffect(() => {
-    if (!authReady || !uid) return;
-    const medsQuery = query(
-      collection(db, 'medications'),
-      orderBy('name', 'asc'),
-      limit(150)
-    );
-    const unsub = onSnapshot(
-      medsQuery,
-      (snap) => {
-        setMedications(snap.docs.map((d) => d.data() as Medication));
-        setLoading(false);
-      },
-      (error) => {
-        setLoading(false);
-        handleFirestoreError(error, OperationType.LIST, 'medications');
-      }
-    );
-    return unsub;
-  }, [authReady, uid]);
+  const manufacturers = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of medications) {
+      set.add(m.manufacturer || m.supplierName);
+    }
+    return Array.from(set).sort();
+  }, [medications]);
 
   const metrics = useMemo(() => {
-    let lowOrOut = 0;
-    let expiring = 0;
-    let totalValue = 0;
+    let totalUnits = 0;
+    let totalCostValue = 0;
     for (const m of medications) {
-      if (m.quantity <= m.reorderThreshold) lowOrOut += 1;
-      if (isExpired(m.expiryDate) || isExpiringSoon(m.expiryDate)) expiring += 1;
-      totalValue += m.quantity * m.unitCost;
+      totalUnits += m.quantity;
+      totalCostValue += m.quantity * m.unitCost;
     }
     return {
-      totalSkus: medications.length,
-      lowOrOut,
-      expiring,
-      totalValue,
+      skus: medications.length,
+      totalUnits,
+      totalCostValue,
+      expiryAlertsCount: expiredMeds.length + expiring30Meds.length,
+      expiredCount: expiredMeds.length,
+      expiring30Count: expiring30Meds.length,
+      lowOrOutCount: lowStockMeds.length,
     };
-  }, [medications]);
+  }, [medications, expiredMeds, expiring30Meds, lowStockMeds]);
 
   const filteredMedications = useMemo(() => {
     const q = search.trim().toLowerCase();
     return medications.filter((m) => {
-      if (categoryFilter !== 'All' && m.category !== categoryFilter) {
-        return false;
-      }
-      if (statusTab === 'low' && m.quantity > m.reorderThreshold) {
-        return false;
-      }
+      const mfg = m.manufacturer || m.supplierName;
+      const cls = m.classification || 'Branded (Rx)';
+      if (categoryFilter !== 'All' && m.category !== categoryFilter) return false;
+      if (classificationFilter !== 'All' && cls !== classificationFilter) return false;
+      if (manufacturerFilter !== 'All' && mfg !== manufacturerFilter) return false;
+
+      if (statusFilter === 'expired' && !isExpired(m.expiryDate)) return false;
       if (
-        statusTab === 'expiring' &&
-        !isExpired(m.expiryDate) &&
-        !isExpiringSoon(m.expiryDate)
+        statusFilter === 'exp30' &&
+        (isExpired(m.expiryDate) || !isExpiringSoon(m.expiryDate, 30))
       ) {
         return false;
       }
-      if (statusTab === 'cold' && !m.coldChain) {
+      if (
+        statusFilter === 'exp12m' &&
+        (isExpired(m.expiryDate) || !isExpiringWithinYear(m.expiryDate))
+      ) {
         return false;
       }
+      if (statusFilter === 'low' && m.quantity > m.reorderThreshold) return false;
+      if (
+        statusFilter === 'healthy' &&
+        (m.quantity <= m.reorderThreshold ||
+          isExpired(m.expiryDate) ||
+          isExpiringSoon(m.expiryDate, 30))
+      ) {
+        return false;
+      }
+
       if (!q) return true;
       return (
         m.name.toLowerCase().includes(q) ||
         m.genericName.toLowerCase().includes(q) ||
         m.ndcCode.toLowerCase().includes(q) ||
-        m.batchNumber.toLowerCase().includes(q)
+        m.batchNumber.toLowerCase().includes(q) ||
+        cls.toLowerCase().includes(q) ||
+        mfg.toLowerCase().includes(q)
       );
     });
-  }, [medications, search, categoryFilter, statusTab]);
+  }, [
+    medications,
+    search,
+    categoryFilter,
+    classificationFilter,
+    manufacturerFilter,
+    statusFilter,
+  ]);
+
+  const groupedByManufacturer = useMemo(() => {
+    const map = new Map<string, Medication[]>();
+    for (const m of filteredMedications) {
+      const key = m.manufacturer || m.supplierName;
+      const list = map.get(key) ?? [];
+      list.push(m);
+      map.set(key, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [filteredMedications]);
 
   function notify(msg: string) {
     setFeedback(msg);
     setTimeout(() => setFeedback(null), 4000);
   }
 
-  function handleExportCsv() {
-    const headers = [
-      'Name',
-      'Generic',
-      'NDC',
-      'Category',
-      'Form',
-      'Batch',
-      'Expiry',
-      'Quantity',
-      'Unit',
-      'Reorder Threshold',
-      'Unit Cost',
-      'Location',
-      'Supplier',
-    ];
-    const rows = filteredMedications.map((m) => [
-      m.name,
-      m.genericName,
-      m.ndcCode,
-      m.category,
-      m.dosageForm,
-      m.batchNumber,
-      m.expiryDate,
-      String(m.quantity),
-      m.unit,
-      String(m.reorderThreshold),
-      String(m.unitCost),
-      m.storageLocation,
-      m.supplierName,
-    ]);
-    const csv = [headers, ...rows]
-      .map((r) => r.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `veridian-rx-inventory-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  async function handleQuickRestock(med: Medication) {
+    if (!uid) return;
+    setBusyQuickId(med.id);
+    try {
+      await recordStockMovement({
+        medication: med,
+        type: 'restock',
+        quantityChange: 25,
+        referenceNote: 'Quick Shelf Restock (+25)',
+        actorUid: uid,
+        actorName: firebaseUser?.displayName || 'Administrator',
+        actorRole: 'admin',
+      });
+      notify(`Added +25 ${med.unit} to ${med.name}.`);
+    } finally {
+      setBusyQuickId(null);
+    }
   }
 
   async function handleSeedSample() {
@@ -184,143 +174,336 @@ export function InventoryPage() {
     setSeeding(true);
     try {
       await seedSampleFormulary(uid);
-      notify('Sample formulary and authorized suppliers loaded.');
+      notify('Sample formulary batches and suppliers loaded.');
     } finally {
       setSeeding(false);
     }
   }
 
-  const actorName =
-    profile?.displayName || firebaseUser?.displayName || firebaseUser?.email || 'Pharmacy Staff';
+  function renderMedicationRow(med: Medication) {
+    const status = getStockStatus(med.quantity, med.reorderThreshold);
+    const daysLeft = getDaysUntilExpiry(med.expiryDate);
+    const retail = med.retailPrice ?? Number((med.unitCost * 1.5).toFixed(2));
+    const margin = calculateMarginPct(med.unitCost, retail);
+    const cls = med.classification || 'Branded (Rx)';
+    const mfg = med.manufacturer || med.supplierName;
+
+    return (
+      <tr key={med.id} className="hover:bg-slate-50/80 transition-colors">
+        <td className="py-3.5 px-4">
+          <div className="font-semibold text-slate-900">{med.name}</div>
+          <div className="text-xs text-slate-500 mt-0.5">
+            {med.genericName} · {med.dosageForm} · {med.category}
+          </div>
+          <div
+            className={`text-xs font-medium mt-0.5 ${
+              cls.includes('Rx') ? 'text-emerald-700' : 'text-teal-700'
+            }`}
+          >
+            {cls}
+          </div>
+        </td>
+        <td className="py-3.5 px-4">
+          <div className="text-sm font-medium text-slate-900">{mfg}</div>
+          <div className="font-mono text-xs text-slate-500 mt-0.5">
+            {med.ndcCode} · {med.batchNumber}
+          </div>
+          <div className="text-xs text-slate-500 mt-0.5">{med.storageLocation}</div>
+        </td>
+        <td className="py-3.5 px-4 text-right font-mono tabular-nums">
+          <div
+            className={`text-sm font-semibold ${
+              status.tone === 'critical'
+                ? 'text-red-700'
+                : status.tone === 'warning'
+                  ? 'text-amber-600'
+                  : 'text-slate-900'
+            }`}
+          >
+            {med.quantity} / {med.reorderThreshold} {med.unit}
+          </div>
+          <div
+            className={`text-xs font-sans mt-0.5 ${
+              status.tone === 'critical'
+                ? 'text-red-700'
+                : status.tone === 'warning'
+                  ? 'text-amber-600'
+                  : 'text-slate-500'
+            }`}
+          >
+            {status.label}
+          </div>
+        </td>
+        <td className="py-3.5 px-4 text-right font-mono tabular-nums">
+          <div className="text-sm font-medium text-slate-900">
+            {formatCurrency(med.unitCost)} / {formatCurrency(retail)}
+          </div>
+          <div className="text-xs font-sans font-medium text-emerald-700 mt-0.5">
+            {margin}% margin
+          </div>
+        </td>
+        <td className="py-3.5 px-4 font-mono text-xs tabular-nums">
+          <div className="text-slate-900 font-medium">{med.expiryDate}</div>
+          <div
+            className={`font-sans mt-0.5 font-medium ${
+              daysLeft < 0
+                ? 'text-red-700'
+                : daysLeft <= 30
+                  ? 'text-red-600'
+                  : 'text-emerald-700'
+            }`}
+          >
+            {daysLeft < 0
+              ? `Expired ${Math.abs(daysLeft)}d ago`
+              : daysLeft <= 30
+                ? `Expires in ${daysLeft}d`
+                : `${daysLeft}d remaining`}
+          </div>
+        </td>
+        <td className="py-3.5 px-4 text-right">
+          <div className="inline-flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              disabled={busyQuickId === med.id}
+              onClick={() => void handleQuickRestock(med)}
+              className="px-2.5 py-1 text-xs font-mono font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-md whitespace-nowrap disabled:opacity-50"
+              title="Quick restock +25"
+            >
+              + 25
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdjustTarget(med)}
+              className="px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md"
+              title="Custom restock or write-off"
+            >
+              Adjust
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditTarget(med)}
+              aria-label={`Edit ${med.name}`}
+              className="p-1.5 text-slate-500 hover:text-slate-900 rounded-md hover:bg-slate-100"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void deleteMedication(med.id).then(() =>
+                  notify(`Removed ${med.name} from inventory.`)
+                );
+              }}
+              aria-label={`Delete ${med.name}`}
+              className="p-1.5 text-slate-400 hover:text-red-700 rounded-md hover:bg-red-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  }
 
   return (
     <AppShell
-      title="Medication Inventory"
-      breadcrumb="Veridian Rx / Inventory"
+      breadcrumb="Admin Panel / Inventory & Batches"
       primaryAction={
-        isAdminView ? (
-          <button
-            type="button"
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>Add medication</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              const target =
-                medications.find((m) => m.quantity <= m.reorderThreshold) ||
-                medications[0] ||
-                null;
-              if (target) setRestockTarget(target);
-            }}
-            disabled={medications.length === 0}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <PackagePlus className="w-4 h-4 shrink-0" />
-            <span>Request restock</span>
-          </button>
-        )
+        <button
+          type="button"
+          onClick={() => setShowAddModal(true)}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5 shrink-0" />
+          <span>Add Product</span>
+        </button>
       }
     >
       {feedback && (
-        <div className="mb-5 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900 flex items-center justify-between">
+        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 flex items-center justify-between">
           <span>{feedback}</span>
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="text-xs font-medium text-teal-700 hover:text-teal-900"
+            className="text-emerald-700 hover:text-emerald-900"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      {/* 4-column KPI strip */}
+      {/* Page Heading Row */}
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
+            Inventory & Batch Expiration Control
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Add products, monitor live stock deductions from Seller POS, and manage expiring batches.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowAddModal(true)}
+          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-4 h-4 shrink-0" />
+          <span>Add Medicine</span>
+        </button>
+      </div>
+
+      {/* 4-Column KPI Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-1">Active formulary SKUs</p>
+          <p className="text-xs font-medium text-slate-500 mb-1.5">Catalog SKUs</p>
           <p className="text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {metrics.totalSkus}
+            {metrics.skus}
+          </p>
+          <p className="text-xs text-slate-500 mt-1 tabular-nums">
+            {metrics.totalUnits.toLocaleString()} total units on shelf
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-1">Low or out of stock</p>
+          <p className="text-xs font-medium text-slate-500 mb-1.5">Inventory Cost Value</p>
+          <p className="text-2xl font-semibold text-slate-900 font-mono tabular-nums">
+            {formatCurrency(metrics.totalCostValue)}
+          </p>
+          <p className="text-xs text-slate-500 mt-1">
+            Live stock valuation at cost
+          </p>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5">
+          <p className="text-xs font-medium text-slate-500 mb-1.5">Expiry Alerts (≤30d)</p>
           <p
             className={`text-2xl font-semibold font-mono tabular-nums ${
-              metrics.lowOrOut > 0 ? 'text-amber-700' : 'text-slate-900'
+              metrics.expiryAlertsCount > 0 ? 'text-red-600' : 'text-slate-900'
             }`}
           >
-            {metrics.lowOrOut}
+            {metrics.expiryAlertsCount}
+          </p>
+          <p className="text-xs text-slate-500 mt-1 tabular-nums">
+            {metrics.expiredCount} expired · {metrics.expiring30Count} expiring soon
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-1">Expiring within 90 days</p>
+          <p className="text-xs font-medium text-slate-500 mb-1.5">Low / Out of Stock</p>
           <p
             className={`text-2xl font-semibold font-mono tabular-nums ${
-              metrics.expiring > 0 ? 'text-red-700' : 'text-slate-900'
+              metrics.lowOrOutCount > 0 ? 'text-amber-600' : 'text-slate-900'
             }`}
           >
-            {metrics.expiring}
+            {metrics.lowOrOutCount}
           </p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-1">Stock valuation</p>
-          <p className="text-2xl font-semibold text-slate-900 font-mono tabular-nums">
-            {formatCurrency(metrics.totalValue)}
+          <p className="text-xs text-slate-500 mt-1">
+            Batches at or below min threshold
           </p>
         </div>
       </section>
 
-      {/* Main Inventory Table Container */}
+      {/* Filter & Inventory Grid */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative flex-1 sm:w-72 sm:flex-initial">
+        <div className="p-4 sm:p-5 border-b border-slate-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[260px] max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search drug, NDC, or batch..."
-                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+                placeholder="Search medicine, generic, SKU, batch, classification..."
+                className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-700/15"
               />
             </div>
 
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              aria-label="Filter by therapeutic category"
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-700 focus:outline-none"
-            >
-              <option value="All">All categories</option>
-              {MEDICATION_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setViewMode('batches')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  viewMode === 'batches'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                All Batches
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('manufacturer')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  viewMode === 'manufacturer'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>By Manufacturer ({manufacturers.length})</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                aria-label="Filter by category"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-emerald-700 focus:outline-none"
+              >
+                <option value="All">All Categories</option>
+                {MEDICATION_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={classificationFilter}
+                onChange={(e) => setClassificationFilter(e.target.value)}
+                aria-label="Filter by product classification"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-emerald-700 focus:outline-none"
+              >
+                <option value="All">All Product Classifications</option>
+                {DRUG_CLASSIFICATIONS.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={manufacturerFilter}
+                onChange={(e) => setManufacturerFilter(e.target.value)}
+                aria-label="Filter by drug manufacturer"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-emerald-700 focus:outline-none"
+              >
+                <option value="All">All Drug Manufacturers ({manufacturers.length})</option>
+                {manufacturers.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
               {(
                 [
-                  { id: 'all', label: 'All items' },
-                  { id: 'low', label: 'Low stock' },
-                  { id: 'expiring', label: 'Expiring' },
-                  { id: 'cold', label: 'Cold chain' },
+                  { id: 'all', label: 'All' },
+                  { id: 'expired', label: 'Expired' },
+                  { id: 'exp30', label: 'Expiring ≤30d' },
+                  { id: 'exp12m', label: 'Expiring ≤12M' },
+                  { id: 'low', label: 'Low Stock' },
+                  { id: 'healthy', label: 'Healthy' },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setStatusTab(tab.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    statusTab === tab.id
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    statusFilter === tab.id
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
@@ -329,51 +512,35 @@ export function InventoryPage() {
                 </button>
               ))}
             </div>
-
-            {medications.length > 0 && (
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export CSV</span>
-              </button>
-            )}
           </div>
         </div>
 
         {loading ? (
           <div className="p-6 space-y-3">
             {[1, 2, 3, 4, 5].map((i) => (
-              <div
-                key={i}
-                className="h-11 bg-slate-100 rounded-lg animate-pulse"
-              />
+              <div key={i} className="h-14 bg-slate-100 rounded-lg animate-pulse" />
             ))}
           </div>
         ) : filteredMedications.length === 0 ? (
           <div className="p-12 text-center">
             <p className="text-base font-medium text-slate-900 mb-1">
               {medications.length === 0
-                ? 'No medications in the formulary yet'
-                : 'No medications match the active filters'}
+                ? 'No medicines in the formulary yet'
+                : 'No batches match the active filters'}
             </p>
             <p className="text-sm text-slate-500 max-w-md mx-auto mb-6">
               {medications.length === 0
-                ? isAdminView
-                  ? 'Add your first medication manually or load a sample clinical formulary to get started.'
-                  : 'Ask a Pharmacy Administrator to populate the initial medication catalog.'
-                : 'Adjust your search query, category filter, or stock status tab.'}
+                ? 'Add your first medicine batch manually or load the sample formulary to inspect expiration & margin tracking.'
+                : 'Adjust your search query, classification, or expiration filter tabs.'}
             </p>
-            {medications.length === 0 && isAdminView && (
+            {medications.length === 0 && (
               <div className="flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
                   onClick={() => setShowAddModal(true)}
-                  className="px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg"
+                  className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
                 >
-                  Add first medication
+                  Add First Medicine
                 </button>
                 <button
                   type="button"
@@ -381,192 +548,58 @@ export function InventoryPage() {
                   onClick={() => void handleSeedSample()}
                   className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg disabled:opacity-60"
                 >
-                  {seeding ? 'Loading sample...' : 'Load sample formulary'}
+                  {seeding ? 'Loading sample...' : 'Load Sample Formulary'}
                 </button>
               </div>
             )}
           </div>
-        ) : (
+        ) : viewMode === 'batches' ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
-                  <th className="py-3 px-4">Medication</th>
-                  <th className="py-3 px-4">NDC & Batch</th>
-                  <th className="py-3 px-4">Category & Storage</th>
-                  <th className="py-3 px-4">Expiry</th>
-                  <th className="py-3 px-4 text-right">On hand</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4">Medication & Classification</th>
+                  <th className="py-3 px-4">Manufacturer / Batch / Shelf</th>
+                  <th className="py-3 px-4 text-right">Stock / Min</th>
+                  <th className="py-3 px-4 text-right">Cost / Retail</th>
+                  <th className="py-3 px-4">Expiration</th>
+                  <th className="py-3 px-4 text-right">Admin Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
-                {filteredMedications.map((med) => {
-                  const status = getStockStatus(med.quantity, med.reorderThreshold);
-                  const expired = isExpired(med.expiryDate);
-                  const expiringSoon = !expired && isExpiringSoon(med.expiryDate);
-
-                  return (
-                    <tr
-                      key={med.id}
-                      className="hover:bg-slate-50/80 transition-colors"
-                    >
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-slate-900">
-                          {med.name}
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          {med.genericName} · {med.dosageForm}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-mono text-xs text-slate-800 tabular-nums">
-                          {med.ndcCode}
-                        </div>
-                        <div className="font-mono text-xs text-slate-500">
-                          Lot {med.batchNumber}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="text-slate-700 text-xs font-medium">
-                          {med.category}
-                        </div>
-                        <div className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                          {med.coldChain && (
-                            <Snowflake className="w-3 h-3 text-sky-600 shrink-0" />
-                          )}
-                          <span>{med.storageLocation}</span>
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 font-mono text-xs tabular-nums">
-                        <span
-                          className={
-                            expired
-                              ? 'text-red-700 font-medium'
-                              : expiringSoon
-                                ? 'text-amber-700 font-medium'
-                                : 'text-slate-700'
-                          }
-                        >
-                          {med.expiryDate}
-                        </span>
-                        {expired && (
-                          <div className="text-xs font-sans text-red-700">
-                            Expired
-                          </div>
-                        )}
-                        {expiringSoon && (
-                          <div className="text-xs font-sans text-amber-700">
-                            Expiring soon
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums">
-                        <div className="font-medium text-slate-900">
-                          {med.quantity} {med.unit}
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          Min {med.reorderThreshold}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${
-                            status.tone === 'critical'
-                              ? 'text-red-700'
-                              : status.tone === 'warning'
-                                ? 'text-amber-700'
-                                : 'text-emerald-700'
-                          }`}
-                        >
-                          {status.tone === 'nominal' ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          ) : (
-                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                          )}
-                          <span>{status.label}</span>
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            disabled={med.quantity <= 0}
-                            onClick={() => setDispenseTarget(med)}
-                            className="px-2.5 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-md disabled:opacity-40 whitespace-nowrap"
-                          >
-                            Dispense
-                          </button>
-                          {isAdminView ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => setAdjustTarget(med)}
-                                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap"
-                              >
-                                Stock
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditTarget(med)}
-                                aria-label={`Edit ${med.name}`}
-                                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-md"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void deleteMedication(med.id).then(() =>
-                                    notify(`Removed ${med.name} from formulary.`)
-                                  );
-                                }}
-                                aria-label={`Delete ${med.name}`}
-                                className="p-1.5 text-slate-400 hover:text-red-700 rounded-md"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setRestockTarget(med)}
-                              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap"
-                            >
-                              Request
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {filteredMedications.map((med) => renderMedicationRow(med))}
               </tbody>
             </table>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200">
+            {groupedByManufacturer.map(([mfgName, items]) => {
+              const groupUnits = items.reduce((acc, m) => acc + m.quantity, 0);
+              return (
+                <div key={mfgName}>
+                  <div className="bg-slate-50 px-4 py-2.5 flex items-center justify-between border-b border-slate-200">
+                    <span className="text-xs font-semibold text-slate-800">
+                      {mfgName}
+                    </span>
+                    <span className="text-xs font-mono text-slate-500 tabular-nums">
+                      {items.length} batch(es) · {groupUnits} units
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <tbody className="divide-y divide-slate-200 text-sm">
+                        {items.map((med) => renderMedicationRow(med))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
 
-      {dispenseTarget && uid && (
-        <DispenseModal
-          medication={dispenseTarget}
-          onClose={() => setDispenseTarget(null)}
-          onSubmit={async (qty, note) => {
-            await recordStockMovement({
-              medication: dispenseTarget,
-              type: 'dispense',
-              quantityChange: qty,
-              referenceNote: note,
-              actorUid: uid,
-              actorName,
-              actorRole: effectiveRole,
-            });
-            notify(`Dispensed ${qty} ${dispenseTarget.unit} of ${dispenseTarget.name}.`);
-          }}
-        />
-      )}
-
-      {adjustTarget && uid && isAdminView && (
+      {adjustTarget && uid && (
         <StockAdjustModal
           medication={adjustTarget}
           onClose={() => setAdjustTarget(null)}
@@ -577,7 +610,7 @@ export function InventoryPage() {
               quantityChange: qty,
               referenceNote: note,
               actorUid: uid,
-              actorName,
+              actorName: firebaseUser?.displayName || 'Administrator',
               actorRole: 'admin',
             });
             notify(`Updated stock for ${adjustTarget.name}.`);
@@ -585,25 +618,7 @@ export function InventoryPage() {
         />
       )}
 
-      {restockTarget && uid && (
-        <RestockRequestModal
-          medication={restockTarget}
-          onClose={() => setRestockTarget(null)}
-          onSubmit={async (qty, urgency, notes) => {
-            await createRestockRequest({
-              medication: restockTarget,
-              requestedQuantity: qty,
-              urgency,
-              notes,
-              actorUid: uid,
-              actorName,
-            });
-            notify(`Restock request submitted for ${restockTarget.name}.`);
-          }}
-        />
-      )}
-
-      {(showAddModal || editTarget) && uid && isAdminView && (
+      {(showAddModal || editTarget) && uid && (
         <MedicationFormModal
           initial={editTarget}
           onClose={() => {
@@ -616,7 +631,7 @@ export function InventoryPage() {
               notify(`Updated ${data.name}.`);
             } else {
               await createMedication(data, uid);
-              notify(`Added ${data.name} to formulary.`);
+              notify(`Added ${data.name} to inventory.`);
             }
           }}
         />

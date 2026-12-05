@@ -69,7 +69,7 @@ export function StaffAccessPage() {
 
   if (!adminAuthorized) {
     return (
-      <AppShell title="Staff & Role Access" breadcrumb="Veridian Rx / Staff & Roles">
+      <AppShell breadcrumb="Admin Panel / Staff & Access">
         <div className="bg-white border border-slate-200 rounded-xl p-10 max-w-lg mx-auto text-center mt-8">
           <ShieldAlert className="w-8 h-8 text-red-700 mx-auto mb-3" />
           <h2 className="text-lg font-semibold text-slate-900 mb-2">
@@ -80,9 +80,9 @@ export function StaffAccessPage() {
           </p>
           <Link
             to="/"
-            className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg"
+            className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
           >
-            Return to Inventory
+            Return to Workspace
           </Link>
         </div>
       </AppShell>
@@ -94,17 +94,23 @@ export function StaffAccessPage() {
   );
 
   return (
-    <AppShell
-      title="Staff & Role Access Control"
-      breadcrumb="Veridian Rx / Staff & Roles"
-    >
+    <AppShell breadcrumb="Admin Panel / Staff & Access">
+      <div className="mb-5">
+        <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
+          Staff & Role Access Control
+        </h1>
+        <p className="text-sm text-slate-500 mt-0.5">
+          Approve administrator requests, manage seller counter permissions, and suspend inactive accounts.
+        </p>
+      </div>
+
       {feedback && (
-        <div className="mb-5 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900 flex items-center justify-between">
+        <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 flex items-center justify-between">
           <span>{feedback}</span>
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="text-xs font-medium text-teal-700"
+            className="text-xs font-medium text-emerald-700"
           >
             Dismiss
           </button>
@@ -139,7 +145,7 @@ export function StaffAccessPage() {
                   onClick={() =>
                     void handleRoleOrStatusChange(u, 'admin', u.status)
                   }
-                  className="px-3.5 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-50"
+                  className="px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
                 >
                   Approve Administrator
                 </button>
@@ -192,11 +198,11 @@ export function StaffAccessPage() {
                       <td className="py-3 px-4">
                         <span
                           className={`inline-flex items-center gap-1.5 text-xs font-medium ${
-                            u.role === 'admin' ? 'text-teal-800' : 'text-slate-700'
+                            u.role === 'admin' ? 'text-emerald-700' : 'text-slate-700'
                           }`}
                         >
                           {u.role === 'admin' ? (
-                            <ShieldCheck className="w-3.5 h-3.5 text-teal-700" />
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
                           ) : (
                             <UserCheck className="w-3.5 h-3.5 text-slate-400" />
                           )}

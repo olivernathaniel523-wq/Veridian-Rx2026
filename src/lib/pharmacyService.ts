@@ -11,9 +11,11 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 import { clampText, sanitizeId } from './validation';
 import type {
   DosageForm,
+  DrugClassification,
   Medication,
   MedicationCategory,
   MovementType,
+  PaymentMethod,
   RestockRequest,
   RestockStatus,
   RestockUrgency,
@@ -27,14 +29,17 @@ export interface MedicationInput {
   name: string;
   genericName: string;
   ndcCode: string;
+  classification: DrugClassification;
   category: MedicationCategory;
   dosageForm: DosageForm;
+  manufacturer: string;
   batchNumber: string;
   expiryDate: string;
   quantity: number;
   reorderThreshold: number;
   unit: string;
   unitCost: number;
+  retailPrice: number;
   storageLocation: string;
   coldChain: boolean;
   supplierName: string;
@@ -50,15 +55,18 @@ export async function createMedication(
     id: medId,
     name: clampText(input.name, 120),
     genericName: clampText(input.genericName, 120),
-    ndcCode: clampText(input.ndcCode.replace(/[^0-9-]/g, ''), 32),
+    ndcCode: clampText(input.ndcCode.replace(/[^a-zA-Z0-9-]/g, ''), 32),
+    classification: input.classification,
     category: input.category,
     dosageForm: input.dosageForm,
+    manufacturer: clampText(input.manufacturer, 80),
     batchNumber: clampText(input.batchNumber, 40),
     expiryDate: clampText(input.expiryDate, 10),
     quantity: Math.max(0, Math.min(1000000, Math.round(input.quantity))),
     reorderThreshold: Math.max(0, Math.min(100000, Math.round(input.reorderThreshold))),
     unit: clampText(input.unit, 24),
     unitCost: Math.max(0, Math.min(100000, Number(input.unitCost.toFixed(2)))),
+    retailPrice: Math.max(0, Math.min(100000, Number(input.retailPrice.toFixed(2)))),
     storageLocation: clampText(input.storageLocation, 60),
     coldChain: Boolean(input.coldChain),
     supplierName: clampText(input.supplierName, 80),
@@ -85,15 +93,18 @@ export async function updateMedication(
     await updateDoc(doc(db, 'medications', cleanId), {
       name: clampText(input.name, 120),
       genericName: clampText(input.genericName, 120),
-      ndcCode: clampText(input.ndcCode.replace(/[^0-9-]/g, ''), 32),
+      ndcCode: clampText(input.ndcCode.replace(/[^a-zA-Z0-9-]/g, ''), 32),
+      classification: input.classification,
       category: input.category,
       dosageForm: input.dosageForm,
+      manufacturer: clampText(input.manufacturer, 80),
       batchNumber: clampText(input.batchNumber, 40),
       expiryDate: clampText(input.expiryDate, 10),
       quantity: Math.max(0, Math.min(1000000, Math.round(input.quantity))),
       reorderThreshold: Math.max(0, Math.min(100000, Math.round(input.reorderThreshold))),
       unit: clampText(input.unit, 24),
       unitCost: Math.max(0, Math.min(100000, Number(input.unitCost.toFixed(2)))),
+      retailPrice: Math.max(0, Math.min(100000, Number(input.retailPrice.toFixed(2)))),
       storageLocation: clampText(input.storageLocation, 60),
       coldChain: Boolean(input.coldChain),
       supplierName: clampText(input.supplierName, 80),
@@ -179,6 +190,98 @@ export async function recordStockMovement(params: {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `medications/${medication.id}`);
+  }
+}
+
+export async function completePosCheckout(params: {
+  items: Array<{ medication: Medication; qty: number }>;
+  customerRef: string;
+  paymentMethod: PaymentMethod;
+  sellerUid: string;
+  sellerName: string;
+  sellerRole: UserRole;
+}): Promise<string> {
+  const { items, customerRef, paymentMethod, sellerUid, sellerName, sellerRole } = params;
+  if (items.length === 0) {
+    throw new Error('Add at least one medication to complete checkout.');
+  }
+
+  const now = new Date();
+  const mmdd = `${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+  const randomSuffix = String(Math.floor(10000 + Math.random() * 90000));
+  const receiptNumber = `VRX-${mmdd}-${randomSuffix}`;
+
+  const saleRef = doc(collection(db, 'sales'));
+  const saleId = sanitizeId(saleRef.id);
+
+  let totalUnits = 0;
+  let totalAmount = 0;
+  let totalCost = 0;
+  const summaryParts: string[] = [];
+
+  const batch = writeBatch(db);
+
+  for (const item of items) {
+    const qty = Math.max(1, Math.round(item.qty));
+    if (qty > item.medication.quantity) {
+      throw new Error(
+        `Insufficient stock for ${item.medication.name} (${item.medication.quantity} left).`
+      );
+    }
+
+    const nextQty = item.medication.quantity - qty;
+    const retail = item.medication.retailPrice ?? item.medication.unitCost * 1.4;
+    totalUnits += qty;
+    totalAmount += qty * retail;
+    totalCost += qty * item.medication.unitCost;
+    summaryParts.push(`${item.medication.name} x${qty}`);
+
+    batch.update(doc(db, 'medications', item.medication.id), {
+      quantity: nextQty,
+      updatedBy: sellerUid,
+      updatedAt: serverTimestamp(),
+    });
+
+    const movRef = doc(collection(db, 'stockMovements'));
+    const movId = sanitizeId(movRef.id);
+    batch.set(movRef, {
+      id: movId,
+      medicationId: item.medication.id,
+      medicationName: clampText(item.medication.name, 120),
+      ndcCode: clampText(item.medication.ndcCode, 32),
+      type: 'dispense',
+      quantityDelta: -qty,
+      previousQuantity: item.medication.quantity,
+      newQuantity: nextQty,
+      referenceNote: clampText(`${receiptNumber} · ${customerRef}`, 200),
+      performedByUid: sellerUid,
+      performedByName: clampText(sellerName, 80),
+      performedByRole: sellerRole,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  batch.set(saleRef, {
+    id: saleId,
+    receiptNumber,
+    customerRef: clampText(customerRef || 'Walk-in Customer', 120),
+    paymentMethod,
+    totalUnits,
+    totalAmount: Number(totalAmount.toFixed(2)),
+    totalCost: Number(totalCost.toFixed(2)),
+    itemSummary: clampText(summaryParts.join(', '), 240),
+    status: 'Completed',
+    sellerUid,
+    sellerName: clampText(sellerName, 80),
+    sellerRole,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return receiptNumber;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `sales/${saleId}`);
   }
 }
 
@@ -348,19 +451,106 @@ export async function seedSampleFormulary(actorUid: string): Promise<void> {
 
   const sampleMeds: Array<Omit<Medication, 'createdAt' | 'updatedAt'>> = [
     {
+      id: 'med_advil_relief',
+      name: 'Advil Relief 400mg',
+      genericName: 'Ibuprofen 400 mg',
+      ndcCode: 'OTC-IBU-400',
+      classification: 'Over-the-Counter (OTC)',
+      category: 'Analgesics',
+      dosageForm: 'Tablet',
+      manufacturer: 'Haleon Consumer',
+      batchNumber: 'B26-IBU-81',
+      expiryDate: '2027-10-20',
+      quantity: 329,
+      reorderThreshold: 60,
+      unit: 'pcs',
+      unitCost: 2.1,
+      retailPrice: 7.4,
+      storageLocation: 'OTC C-01',
+      coldChain: false,
+      supplierName: 'McKesson Pharmaceutical',
+      updatedBy: actorUid,
+    },
+    {
       id: 'med_amoxicillin_500',
       name: 'Amoxicillin Trihydrate 500mg',
-      genericName: 'Amoxicillin',
-      ndcCode: '0093-3109-05',
+      genericName: 'Amoxicillin 500 mg',
+      ndcCode: 'RX-AMX-500',
+      classification: 'Branded (Rx)',
       category: 'Antibiotics',
       dosageForm: 'Capsule',
-      batchNumber: 'AMX-2604A',
-      expiryDate: '2027-08-15',
-      quantity: 480,
-      reorderThreshold: 120,
-      unit: 'capsules',
-      unitCost: 0.42,
-      storageLocation: 'Bay A-04',
+      manufacturer: 'Sandoz Pharmaceuticals',
+      batchNumber: 'B26-AMX-09',
+      expiryDate: '2026-12-15',
+      quantity: 147,
+      reorderThreshold: 40,
+      unit: 'pcs',
+      unitCost: 4.2,
+      retailPrice: 12.5,
+      storageLocation: 'Bay A-02',
+      coldChain: false,
+      supplierName: 'McKesson Pharmaceutical',
+      updatedBy: actorUid,
+    },
+    {
+      id: 'med_calpol_susp',
+      name: 'Calpol Pediatric Suspension',
+      genericName: 'Acetaminophen 120 mg/5mL',
+      ndcCode: 'OTC-PAR-120',
+      classification: 'Over-the-Counter (OTC)',
+      category: 'Analgesics',
+      dosageForm: 'Oral Solution',
+      manufacturer: 'GSK Consumer',
+      batchNumber: 'B26-CAL-55',
+      expiryDate: '2027-01-01',
+      quantity: 63,
+      reorderThreshold: 20,
+      unit: 'pcs',
+      unitCost: 3.4,
+      retailPrice: 9.2,
+      storageLocation: 'OTC D-04',
+      coldChain: false,
+      supplierName: 'Cardinal Health Logistics',
+      updatedBy: actorUid,
+    },
+    {
+      id: 'med_cortaid_cream',
+      name: 'Cortaid Topical Cream',
+      genericName: 'Hydrocortisone 1% w/w',
+      ndcCode: 'OTC-HYD-001',
+      classification: 'Over-the-Counter (OTC)',
+      category: 'Dermatology',
+      dosageForm: 'Topical',
+      manufacturer: 'Bayer HealthCare',
+      batchNumber: 'B26-HYD-11',
+      expiryDate: '2027-06-12',
+      quantity: 6,
+      reorderThreshold: 15,
+      unit: 'pcs',
+      unitCost: 3.0,
+      retailPrice: 8.75,
+      storageLocation: 'OTC E-02',
+      coldChain: false,
+      supplierName: 'Cencora Clinical Supply',
+      updatedBy: actorUid,
+    },
+    {
+      id: 'med_zithromax_zpak',
+      name: 'Zithromax Z-Pak 250mg',
+      genericName: 'Azithromycin 250 mg',
+      ndcCode: 'RX-AZM-250',
+      classification: 'Branded (Rx)',
+      category: 'Antibiotics',
+      dosageForm: 'Tablet',
+      manufacturer: 'Pfizer Clinical',
+      batchNumber: 'B25-AZM-04',
+      expiryDate: '2026-11-28',
+      quantity: 12,
+      reorderThreshold: 25,
+      unit: 'pcs',
+      unitCost: 6.5,
+      retailPrice: 18.0,
+      storageLocation: 'Bay A-07',
       coldChain: false,
       supplierName: 'McKesson Pharmaceutical',
       updatedBy: actorUid,
@@ -369,15 +559,18 @@ export async function seedSampleFormulary(actorUid: string): Promise<void> {
       id: 'med_insulin_glargine',
       name: 'Insulin Glargine 100 U/mL',
       genericName: 'Insulin Glargine',
-      ndcCode: '0088-2220-33',
+      ndcCode: 'RX-INS-100',
+      classification: 'Branded (Rx)',
       category: 'Endocrine',
       dosageForm: 'Injectable Vial',
-      batchNumber: 'INS-2611C',
-      expiryDate: '2027-02-01',
+      manufacturer: 'Sanofi Aventis',
+      batchNumber: 'B26-INS-19',
+      expiryDate: '2027-03-14',
       quantity: 24,
       reorderThreshold: 30,
       unit: 'vials',
-      unitCost: 68.5,
+      unitCost: 38.5,
+      retailPrice: 74.0,
       storageLocation: 'Cold Vault 2-8C',
       coldChain: true,
       supplierName: 'Cardinal Health Logistics',
@@ -386,91 +579,43 @@ export async function seedSampleFormulary(actorUid: string): Promise<void> {
     {
       id: 'med_atorvastatin_20',
       name: 'Atorvastatin Calcium 20mg',
-      genericName: 'Atorvastatin',
-      ndcCode: '0071-0156-23',
+      genericName: 'Atorvastatin 20 mg',
+      ndcCode: 'RX-ATV-020',
+      classification: 'Branded (Rx)',
       category: 'Cardiovascular',
       dosageForm: 'Tablet',
-      batchNumber: 'ATV-2607B',
-      expiryDate: '2028-01-30',
-      quantity: 920,
-      reorderThreshold: 200,
-      unit: 'tablets',
-      unitCost: 0.28,
+      manufacturer: 'Viatris Inc.',
+      batchNumber: 'B26-ATV-32',
+      expiryDate: '2028-02-20',
+      quantity: 480,
+      reorderThreshold: 120,
+      unit: 'pcs',
+      unitCost: 1.8,
+      retailPrice: 6.5,
       storageLocation: 'Bay B-11',
       coldChain: false,
       supplierName: 'McKesson Pharmaceutical',
       updatedBy: actorUid,
     },
     {
-      id: 'med_ceftriaxone_1g',
-      name: 'Ceftriaxone Sodium 1g',
-      genericName: 'Ceftriaxone',
-      ndcCode: '0409-7332-01',
-      category: 'Antibiotics',
-      dosageForm: 'Injectable Vial',
-      batchNumber: 'CEF-2512D',
-      expiryDate: '2027-01-20',
-      quantity: 65,
-      reorderThreshold: 40,
-      unit: 'vials',
-      unitCost: 11.75,
-      storageLocation: 'Sterile Shelf C-02',
-      coldChain: false,
-      supplierName: 'Cardinal Health Logistics',
-      updatedBy: actorUid,
-    },
-    {
       id: 'med_albuterol_hfa',
       name: 'Albuterol Sulfate HFA 90mcg',
-      genericName: 'Albuterol',
-      ndcCode: '0173-0682-20',
+      genericName: 'Albuterol Sulfate',
+      ndcCode: 'RX-ALB-090',
+      classification: 'Branded (Rx)',
       category: 'Respiratory',
       dosageForm: 'Inhaler',
-      batchNumber: 'ALB-2603K',
+      manufacturer: 'GSK Consumer',
+      batchNumber: 'B26-ALB-08',
       expiryDate: '2027-11-10',
       quantity: 14,
       reorderThreshold: 25,
-      unit: 'inhalers',
-      unitCost: 28.4,
+      unit: 'pcs',
+      unitCost: 14.4,
+      retailPrice: 36.0,
       storageLocation: 'Bay D-08',
       coldChain: false,
       supplierName: 'Cencora Clinical Supply',
-      updatedBy: actorUid,
-    },
-    {
-      id: 'med_enoxaparin_40',
-      name: 'Enoxaparin Sodium 40mg/0.4mL',
-      genericName: 'Enoxaparin',
-      ndcCode: '0955-1004-10',
-      category: 'Cardiovascular',
-      dosageForm: 'Prefilled Syringe',
-      batchNumber: 'ENX-2608F',
-      expiryDate: '2027-06-22',
-      quantity: 0,
-      reorderThreshold: 20,
-      unit: 'syringes',
-      unitCost: 19.2,
-      storageLocation: 'Bay C-09',
-      coldChain: false,
-      supplierName: 'McKesson Pharmaceutical',
-      updatedBy: actorUid,
-    },
-    {
-      id: 'med_shingrix_vac',
-      name: 'Recombinant Zoster Vaccine',
-      genericName: 'Zoster Vaccine',
-      ndcCode: '5816-0823-11',
-      category: 'Vaccines & Cold Chain',
-      dosageForm: 'Injectable Vial',
-      batchNumber: 'ZST-2609V',
-      expiryDate: '2027-04-18',
-      quantity: 42,
-      reorderThreshold: 15,
-      unit: 'doses',
-      unitCost: 162.0,
-      storageLocation: 'Cold Vault 2-8C',
-      coldChain: true,
-      supplierName: 'Cardinal Health Logistics',
       updatedBy: actorUid,
     },
   ];

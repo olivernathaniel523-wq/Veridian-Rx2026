@@ -1,28 +1,37 @@
 import React, { useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
-  Activity,
+  AlertTriangle,
+  Bell,
+  BookOpen,
   Boxes,
+  CalendarClock,
+  ClipboardList,
   LogOut,
   Menu,
-  ShieldCheck,
-  Truck,
+  Receipt,
+  Settings,
+  ShoppingBag,
+  TrendingUp,
+  UserCircle,
   Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useBranding } from '../context/BrandingContext';
+import { useInventory } from '../context/InventoryContext';
 
 interface AppShellProps {
-  title: string;
   breadcrumb: string;
   primaryAction?: React.ReactNode;
+  hideAlertBanner?: boolean;
   children: React.ReactNode;
 }
 
 export function AppShell({
-  title,
   breadcrumb,
   primaryAction,
+  hideAlertBanner = false,
   children,
 }: AppShellProps) {
   const {
@@ -34,119 +43,204 @@ export function AppShell({
     setPreviewRole,
     signOut,
   } = useAuth();
+  const { pharmacyName, tagline } = useBranding();
+  const { alertMeds, alertSummaryText } = useInventory();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [showAlertsDrawer, setShowAlertsDrawer] = useState(false);
   const location = useLocation();
 
-  const navItems = [
-    { to: '/', label: 'Inventory', icon: Boxes, adminOnly: false },
-    { to: '/movements', label: 'Movements & Restocks', icon: Activity, adminOnly: false },
-    { to: '/suppliers', label: 'Suppliers', icon: Truck, adminOnly: false },
-    { to: '/staff', label: 'Staff & Roles', icon: Users, adminOnly: true },
+  const adminMode = isAdmin && effectiveRole === 'admin';
+  const displayName =
+    profile?.displayName || firebaseUser?.displayName || 'Pharmacy User';
+  const email = profile?.email || firebaseUser?.email || '';
+
+  const adminNavItems = [
+    { to: '/', label: 'Inventory & Stock', icon: Boxes },
+    { to: '/drug-reference', label: 'Drug Reference', icon: BookOpen },
+    {
+      to: '/expiry',
+      label: 'Expiry Monitor',
+      icon: CalendarClock,
+      badge: alertMeds.length > 0 ? alertMeds.length : undefined,
+    },
+    { to: '/trends', label: 'Profit & Trends', icon: TrendingUp },
+    { to: '/movements', label: 'All Sales History', icon: ClipboardList },
+    { to: '/staff', label: 'Staff & Access', icon: Users },
+    { to: '/settings', label: 'Pharmacy Settings', icon: Settings },
+    { to: '/profile', label: 'Profile & Security', icon: UserCircle },
   ];
 
-  const visibleNavItems = navItems.filter(
-    (item) => !item.adminOnly || effectiveRole === 'admin'
-  );
-
-  const displayName =
-    profile?.displayName || firebaseUser?.displayName || firebaseUser?.email || 'Pharmacy User';
-  const department = profile?.department || 'General Dispensary';
+  const sellerNavItems = [
+    {
+      to: adminMode ? '/pos' : '/',
+      label: 'POS Checkout',
+      icon: ShoppingBag,
+    },
+    {
+      to: '/shift-sales',
+      label: 'My Shift Sales',
+      icon: Receipt,
+    },
+    ...(!adminMode
+      ? [{ to: '/profile', label: 'Profile & Security', icon: UserCircle }]
+      : []),
+  ];
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200">
-      <div className="px-6 py-5 border-b border-slate-200 flex items-center justify-between">
-        <span className="text-lg font-bold tracking-tight text-slate-900 font-display whitespace-nowrap shrink-0">
-          Veridian Rx
-        </span>
-        <button
-          type="button"
-          onClick={() => setMobileNavOpen(false)}
-          className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 rounded-md"
-          aria-label="Close navigation"
-        >
-          <X className="w-5 h-5" />
-        </button>
+    <div className="flex flex-col h-full bg-[#0B1220] text-slate-200 select-none">
+      <div className="px-5 py-5 border-b border-slate-800/80 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <span className="text-lg font-bold tracking-tight text-white font-display block truncate">
+            {pharmacyName}
+          </span>
+          <span className="text-xs text-slate-400 block mt-0.5 truncate">
+            {tagline || (adminMode ? 'Admin & Counter Access' : 'Seller POS Counter')}
+          </span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {adminMode && (
+            <Link
+              to="/settings"
+              onClick={() => setMobileNavOpen(false)}
+              title="Pharmacy branding & name settings"
+              aria-label="Pharmacy branding settings"
+              className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md transition-colors"
+            >
+              <Settings className="w-4 h-4" />
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            className="lg:hidden p-1.5 text-slate-400 hover:text-white rounded-md"
+            aria-label="Close navigation"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
-      <nav className="flex-1 px-3 py-5 space-y-1" aria-label="Primary navigation">
-        {visibleNavItems.map((item) => {
-          const Icon = item.icon;
-          const active = location.pathname === item.to;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              onClick={() => setMobileNavOpen(false)}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                active
-                  ? 'bg-teal-50 text-teal-900'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-            >
-              <Icon
-                className={`w-4 h-4 shrink-0 ${
-                  active ? 'text-teal-700' : 'text-slate-400'
-                }`}
-              />
-              <span className="truncate">{item.label}</span>
-            </NavLink>
-          );
-        })}
-      </nav>
+      <div className="flex-1 overflow-y-auto px-3 py-5 space-y-6">
+        {adminMode && (
+          <div>
+            <p className="px-3 mb-2 text-xs font-medium text-slate-400">
+              Admin Console
+            </p>
+            <nav className="space-y-1" aria-label="Admin Console navigation">
+              {adminNavItems.map((item) => {
+                const Icon = item.icon;
+                const active = location.pathname === item.to;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    onClick={() => setMobileNavOpen(false)}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-emerald-700 text-white'
+                        : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badge !== undefined && (
+                      <span
+                        className={`px-1.5 py-0.5 text-xs font-mono tabular-nums rounded ${
+                          active
+                            ? 'bg-emerald-800 text-white'
+                            : 'bg-slate-800 text-slate-200'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </NavLink>
+                );
+              })}
+            </nav>
+          </div>
+        )}
 
-      {isAdmin && (
-        <div className="px-4 py-4 border-t border-slate-200">
-          <p className="text-xs font-medium text-slate-500 mb-2">
-            Workspace view mode
+        <div>
+          <p className="px-3 mb-2 text-xs font-medium text-slate-400">
+            Seller Panel
           </p>
-          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+          <nav className="space-y-1" aria-label="Seller Panel navigation">
+            {sellerNavItems.map((item) => {
+              const Icon = item.icon;
+              const active = location.pathname === item.to;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setMobileNavOpen(false)}
+                  className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-emerald-700 text-white'
+                      : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
+        </div>
+
+        {isAdmin && previewRole === 'staff' && (
+          <div className="px-3">
             <button
               type="button"
               onClick={() => setPreviewRole(null)}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                previewRole === null
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className="w-full py-2 px-3 text-xs font-medium text-emerald-300 bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors"
+            >
+              Return to Admin Console
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="px-4 py-4 border-t border-slate-800/80 space-y-3">
+        {isAdmin && !previewRole && (
+          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-900 rounded-lg border border-slate-800">
+            <button
+              type="button"
+              onClick={() => setPreviewRole(null)}
+              className="py-1 text-xs font-medium rounded bg-slate-800 text-white"
             >
               Admin
             </button>
             <button
               type="button"
               onClick={() => setPreviewRole('staff')}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                previewRole === 'staff'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className="py-1 text-xs font-medium rounded text-slate-400 hover:text-white"
             >
-              Staff
+              Staff View
             </button>
           </div>
-        </div>
-      )}
+        )}
 
-      <div className="px-5 py-4 border-t border-slate-200">
-        <div className="mb-3">
-          <p className="text-sm font-medium text-slate-900 truncate">
-            {displayName}
+        <Link
+          to="/profile"
+          onClick={() => setMobileNavOpen(false)}
+          className="block rounded-lg px-2 py-1.5 -mx-2 hover:bg-slate-800/70 transition-colors"
+        >
+          <p className="text-sm font-medium text-white truncate">{displayName}</p>
+          <p className="text-xs text-slate-400 truncate mt-0.5">
+            {email} · {effectiveRole === 'admin' ? 'Admin' : 'Staff'}
           </p>
-          <p className="text-xs text-slate-500 truncate mt-0.5">
-            {effectiveRole === 'admin' ? 'Administrator' : 'Pharmacy Staff'} · {department}
-          </p>
-          {profile?.licenseNumber && (
-            <p className="text-xs font-mono text-slate-400 mt-0.5 truncate">
-              {profile.licenseNumber}
-            </p>
-          )}
-        </div>
+        </Link>
+
         <button
           type="button"
           onClick={() => void signOut()}
-          className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+          className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-800/90 hover:bg-slate-800 border border-slate-700/80 rounded-lg transition-colors whitespace-nowrap"
         >
           <LogOut className="w-3.5 h-3.5 shrink-0" />
-          <span>Sign out</span>
+          <span>Sign Out</span>
         </button>
       </div>
     </div>
@@ -154,14 +248,14 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
-      <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
+      <aside className="hidden lg:block w-60 xl:w-64 shrink-0 sticky top-0 h-screen">
         {sidebarContent}
       </aside>
 
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/40"
+            className="fixed inset-0 bg-slate-950/60"
             onClick={() => setMobileNavOpen(false)}
           />
           <div className="relative w-72 max-w-[85vw] h-full z-10">
@@ -171,7 +265,7 @@ export function AppShell({
       )}
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-4 sm:px-8 py-4 flex items-center justify-between gap-4 sticky top-0 z-20">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-8 h-16 flex items-center justify-between gap-4 sticky top-0 z-20">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -181,26 +275,104 @@ export function AppShell({
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="min-w-0">
-              <p className="text-xs text-slate-500 truncate">{breadcrumb}</p>
-              <h1 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight truncate">
-                {title}
-              </h1>
-            </div>
+            <p className="text-sm font-medium text-slate-600 truncate">
+              {breadcrumb}
+            </p>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {previewRole === 'staff' && isAdmin && (
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-amber-800 mr-2 whitespace-nowrap">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                Previewing Staff Mode
-              </span>
+            {adminMode ? (
+              <Link
+                to="/expiry"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  alertMeds.length > 0
+                    ? 'border-red-200 bg-red-50/80 text-red-700 hover:bg-red-100'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <Bell className="w-3.5 h-3.5 shrink-0" />
+                <span>Expiry & Stock Alerts ({alertMeds.length})</span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowAlertsDrawer((p) => !p)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  alertMeds.length > 0
+                    ? 'border-red-200 bg-red-50/80 text-red-700 hover:bg-red-100'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <Bell className="w-3.5 h-3.5 shrink-0" />
+                <span>Expiry & Stock Alerts ({alertMeds.length})</span>
+              </button>
             )}
             {primaryAction}
           </div>
         </header>
 
         <main className="flex-1 px-4 sm:px-8 py-6 max-w-[1440px] w-full mx-auto">
+          {!hideAlertBanner && alertMeds.length > 0 && (
+            <div className="mb-5 rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs sm:text-sm text-red-800 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span className="truncate font-medium">{alertSummaryText}</span>
+              </div>
+              {adminMode ? (
+                <Link
+                  to="/expiry"
+                  className="text-xs font-medium text-red-700 hover:text-red-900 underline underline-offset-4 whitespace-nowrap shrink-0"
+                >
+                  Review Alerts
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowAlertsDrawer(true)}
+                  className="text-xs font-medium text-red-700 hover:text-red-900 underline underline-offset-4 whitespace-nowrap shrink-0"
+                >
+                  Review Alerts
+                </button>
+              )}
+            </div>
+          )}
+
+          {showAlertsDrawer && !adminMode && (
+            <div className="mb-5 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Batch & Low Stock Warnings ({alertMeds.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowAlertsDrawer(false)}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-800"
+                >
+                  Close
+                </button>
+              </div>
+              {alertMeds.length === 0 ? (
+                <p className="text-xs text-slate-500">All batches are healthy.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 text-xs">
+                  {alertMeds.slice(0, 8).map((m) => (
+                    <div
+                      key={m.id}
+                      className="py-2 flex items-center justify-between gap-4"
+                    >
+                      <span className="font-medium text-slate-800">
+                        {m.name} · Batch {m.batchNumber}
+                      </span>
+                      <span className="font-mono text-red-700">
+                        {m.quantity} {m.unit} · Exp {m.expiryDate}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {children}
         </main>
       </div>

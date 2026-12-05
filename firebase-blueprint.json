@@ -95,7 +95,7 @@
     },
     "Medication": {
       "title": "Medication",
-      "description": "Pharmaceutical inventory item tracked by NDC code, batch lot, expiration, and quantity.",
+      "description": "Pharmaceutical inventory item tracked by NDC/SKU, classification, manufacturer, batch lot, expiration, cost, retail price, and quantity.",
       "type": "object",
       "properties": {
         "id": {
@@ -116,9 +116,13 @@
         },
         "ndcCode": {
           "type": "string",
-          "pattern": "^[0-9\\-]+$",
-          "minLength": 4,
+          "pattern": "^[a-zA-Z0-9\\-]+$",
+          "minLength": 3,
           "maxLength": 32
+        },
+        "classification": {
+          "type": "string",
+          "enum": ["Branded (Rx)", "Over-the-Counter (OTC)"]
         },
         "category": {
           "type": "string",
@@ -146,6 +150,11 @@
             "Prefilled Syringe"
           ]
         },
+        "manufacturer": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
         "batchNumber": {
           "type": "string",
           "minLength": 2,
@@ -169,6 +178,9 @@
           "maxLength": 24
         },
         "unitCost": {
+          "type": "number"
+        },
+        "retailPrice": {
           "type": "number"
         },
         "storageLocation": {
@@ -204,14 +216,17 @@
         "name",
         "genericName",
         "ndcCode",
+        "classification",
         "category",
         "dosageForm",
+        "manufacturer",
         "batchNumber",
         "expiryDate",
         "quantity",
         "reorderThreshold",
         "unit",
         "unitCost",
+        "retailPrice",
         "storageLocation",
         "coldChain",
         "supplierName",
@@ -244,7 +259,7 @@
         },
         "ndcCode": {
           "type": "string",
-          "minLength": 4,
+          "minLength": 3,
           "maxLength": 32
         },
         "type": {
@@ -301,6 +316,85 @@
         "createdAt"
       ]
     },
+    "SaleReceipt": {
+      "title": "SaleReceipt",
+      "description": "Immutable POS checkout & prescription dispensing receipt created by staff or administrators.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "receiptNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "customerRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Cash", "Card", "Insurance"]
+        },
+        "totalUnits": {
+          "type": "number"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "totalCost": {
+          "type": "number"
+        },
+        "itemSummary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Completed"]
+        },
+        "sellerUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sellerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "sellerRole": {
+          "type": "string",
+          "enum": ["staff", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "receiptNumber",
+        "customerRef",
+        "paymentMethod",
+        "totalUnits",
+        "totalAmount",
+        "totalCost",
+        "itemSummary",
+        "status",
+        "sellerUid",
+        "sellerName",
+        "sellerRole",
+        "createdAt"
+      ]
+    },
     "RestockRequest": {
       "title": "RestockRequest",
       "description": "Staff-initiated or admin-tracked replenishment request for low or depleted stock.",
@@ -325,7 +419,7 @@
         },
         "ndcCode": {
           "type": "string",
-          "minLength": 4,
+          "minLength": 3,
           "maxLength": 32
         },
         "requestedQuantity": {
@@ -441,6 +535,221 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PharmacySettings": {
+      "title": "PharmacySettings",
+      "description": "Global pharmacy display name and branch branding settings.",
+      "type": "object",
+      "properties": {
+        "pharmacyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "tagline": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "updatedBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["pharmacyName", "tagline", "updatedBy", "updatedAt"]
+    },
+    "DrugReference": {
+      "title": "DrugReference",
+      "description": "Reusable drug reference template used to auto-fill medication batches, packaging ratios, and Peso pricing.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "brandName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "genericName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "strength": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "skuCode": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9\\-]+$",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Antibiotics",
+            "Cardiovascular",
+            "Endocrine",
+            "Analgesics",
+            "Vaccines & Cold Chain",
+            "Respiratory",
+            "Gastrointestinal",
+            "Dermatology",
+            "Other"
+          ]
+        },
+        "classification": {
+          "type": "string",
+          "enum": ["Branded (Rx)", "Over-the-Counter (OTC)"]
+        },
+        "dosageForm": {
+          "type": "string",
+          "enum": [
+            "Tablet",
+            "Capsule",
+            "Injectable Vial",
+            "Oral Solution",
+            "Inhaler",
+            "Topical",
+            "Prefilled Syringe"
+          ]
+        },
+        "manufacturer": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "shelfLocation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "boxes": {
+          "type": "number"
+        },
+        "banigPerBox": {
+          "type": "number"
+        },
+        "pcsPerBanig": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "unitCost": {
+          "type": "number"
+        },
+        "retailPrice": {
+          "type": "number"
+        },
+        "reorderThreshold": {
+          "type": "number"
+        },
+        "coldChain": {
+          "type": "boolean"
+        },
+        "isVitamin": {
+          "type": "boolean"
+        },
+        "tagsText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "createdBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "brandName",
+        "genericName",
+        "strength",
+        "skuCode",
+        "category",
+        "classification",
+        "dosageForm",
+        "manufacturer",
+        "shelfLocation",
+        "boxes",
+        "banigPerBox",
+        "pcsPerBanig",
+        "unit",
+        "unitCost",
+        "retailPrice",
+        "reorderThreshold",
+        "coldChain",
+        "isVitamin",
+        "tagsText",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserSecurity": {
+      "title": "UserSecurity",
+      "description": "Per-user two-factor authentication status and hashed Gmail verification code state.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "twoFactorEnabled": {
+          "type": "boolean"
+        },
+        "pendingCodeHash": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "pendingPurpose": {
+          "type": "string",
+          "enum": ["", "enable", "login"]
+        },
+        "codeExpiresAtMs": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "twoFactorEnabled",
+        "pendingCodeHash",
+        "pendingPurpose",
+        "codeExpiresAtMs",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -460,6 +769,10 @@
       "schema": { "$ref": "#/entities/StockMovement" },
       "description": "Immutable dispensing, restock, and write-off audit ledger."
     },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/SaleReceipt" },
+      "description": "Immutable POS checkout & prescription sales receipts."
+    },
     "/restockRequests/{requestId}": {
       "schema": { "$ref": "#/entities/RestockRequest" },
       "description": "Replenishment requests submitted by staff and reviewed by administrators."
@@ -467,6 +780,18 @@
     "/suppliers/{supplierId}": {
       "schema": { "$ref": "#/entities/Supplier" },
       "description": "Pharmaceutical suppliers and lead-time configurations."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PharmacySettings" },
+      "description": "Global pharmacy name and branch branding configuration."
+    },
+    "/drugReferences/{refId}": {
+      "schema": { "$ref": "#/entities/DrugReference" },
+      "description": "Admin-managed drug reference catalog templates for auto-filling medication batches."
+    },
+    "/userSecurity/{uid}": {
+      "schema": { "$ref": "#/entities/UserSecurity" },
+      "description": "Private per-user two-factor authentication settings and hashed Gmail OTP verification challenge."
     }
   }
 }

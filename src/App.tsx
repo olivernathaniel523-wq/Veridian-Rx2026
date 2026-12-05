@@ -1,19 +1,38 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { TwoFactorGate } from './components/TwoFactorGate';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { BrandingProvider } from './context/BrandingContext';
+import { DrugReferenceProvider } from './context/DrugReferenceContext';
+import { InventoryProvider } from './context/InventoryContext';
+import { DrugReferencePage } from './pages/DrugReferencePage';
+import { ExpiryMonitorPage } from './pages/ExpiryMonitorPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { LoginPage } from './pages/LoginPage';
 import { MovementsPage } from './pages/MovementsPage';
+import { PharmacySettingsPage } from './pages/PharmacySettingsPage';
+import { PosCheckoutPage } from './pages/PosCheckoutPage';
+import { ProfileSecurityPage } from './pages/ProfileSecurityPage';
+import { ProfitTrendsPage } from './pages/ProfitTrendsPage';
+import { ShiftSalesPage } from './pages/ShiftSalesPage';
 import { SignUpPage } from './pages/SignUpPage';
 import { StaffAccessPage } from './pages/StaffAccessPage';
-import { SuppliersPage } from './pages/SuppliersPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { firebaseUser, profile, authReady, profileLoading, isAdmin, signOut } =
-    useAuth();
+  const {
+    firebaseUser,
+    profile,
+    authReady,
+    profileLoading,
+    securityLoading,
+    twoFactorEnabled,
+    twoFactorVerified,
+    isAdmin,
+    signOut,
+  } = useAuth();
 
-  if (!authReady || profileLoading) {
+  if (!authReady || profileLoading || securityLoading) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="text-sm font-medium text-slate-600">
@@ -27,7 +46,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to="/login" replace />;
   }
 
-  if (!profile) {
+  if (!firebaseUser.emailVerified || !profile) {
     return <Navigate to="/signup" replace />;
   }
 
@@ -53,52 +72,118 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return <>{children}</>;
+  if (twoFactorEnabled && !twoFactorVerified) {
+    return <TwoFactorGate />;
+  }
+
+  return (
+    <InventoryProvider>
+      <DrugReferenceProvider>{children}</DrugReferenceProvider>
+    </InventoryProvider>
+  );
+}
+
+function RoleHome() {
+  const { isAdmin, effectiveRole } = useAuth();
+  if (isAdmin && effectiveRole === 'admin') {
+    return <InventoryPage />;
+  }
+  return <PosCheckoutPage />;
 }
 
 export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/signup" element={<SignUpPage />} />
-            <Route
-              path="/"
-              element={
-                <ProtectedRoute>
-                  <InventoryPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/movements"
-              element={
-                <ProtectedRoute>
-                  <MovementsPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/suppliers"
-              element={
-                <ProtectedRoute>
-                  <SuppliersPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/staff"
-              element={
-                <ProtectedRoute>
-                  <StaffAccessPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </BrowserRouter>
+        <BrandingProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/signup" element={<SignUpPage />} />
+              <Route
+                path="/"
+                element={
+                  <ProtectedRoute>
+                    <RoleHome />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/drug-reference"
+                element={
+                  <ProtectedRoute>
+                    <DrugReferencePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/expiry"
+                element={
+                  <ProtectedRoute>
+                    <ExpiryMonitorPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/trends"
+                element={
+                  <ProtectedRoute>
+                    <ProfitTrendsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/movements"
+                element={
+                  <ProtectedRoute>
+                    <MovementsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/staff"
+                element={
+                  <ProtectedRoute>
+                    <StaffAccessPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/settings"
+                element={
+                  <ProtectedRoute>
+                    <PharmacySettingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/pos"
+                element={
+                  <ProtectedRoute>
+                    <PosCheckoutPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/shift-sales"
+                element={
+                  <ProtectedRoute>
+                    <ShiftSalesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/profile"
+                element={
+                  <ProtectedRoute>
+                    <ProfileSecurityPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </BrowserRouter>
+        </BrandingProvider>
       </AuthProvider>
     </ErrorBoundary>
   );

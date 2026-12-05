@@ -1,10 +1,23 @@
-import type { DosageForm, MedicationCategory, RestockUrgency } from '../types/pharmacy';
+import type {
+  DosageForm,
+  DrugClassification,
+  MedicationCategory,
+  PaymentMethod,
+  RestockUrgency,
+} from '../types/pharmacy';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'olivernathaniel523@gmail.com';
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
-export const NDC_PATTERN = /^[0-9-]+$/;
+export const NDC_PATTERN = /^[a-zA-Z0-9-]+$/;
 export const EXPIRY_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+export const DRUG_CLASSIFICATIONS: DrugClassification[] = [
+  'Branded (Rx)',
+  'Over-the-Counter (OTC)',
+];
+
+export const PAYMENT_METHODS: PaymentMethod[] = ['Cash', 'Card', 'Insurance'];
 
 export const MEDICATION_CATEGORIES: MedicationCategory[] = [
   'Antibiotics',
@@ -47,20 +60,26 @@ export function sanitizeId(raw: string): string {
   return cleaned || `item_${Date.now()}`;
 }
 
-export function isExpiringSoon(expiryDate: string, days = 90): boolean {
-  if (!EXPIRY_DATE_PATTERN.test(expiryDate)) return false;
+export function getDaysUntilExpiry(expiryDate: string): number {
+  if (!EXPIRY_DATE_PATTERN.test(expiryDate)) return 9999;
   const target = new Date(`${expiryDate}T00:00:00Z`).getTime();
-  const now = Date.now();
-  const diffDays = (target - now) / (1000 * 60 * 60 * 24);
-  return diffDays >= 0 && diffDays <= days;
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  return Math.round((target - today.getTime()) / (1000 * 60 * 60 * 24));
 }
 
 export function isExpired(expiryDate: string): boolean {
-  if (!EXPIRY_DATE_PATTERN.test(expiryDate)) return false;
-  const target = new Date(`${expiryDate}T00:00:00Z`).getTime();
-  const todayMidnight = new Date();
-  todayMidnight.setUTCHours(0, 0, 0, 0);
-  return target < todayMidnight.getTime();
+  return getDaysUntilExpiry(expiryDate) < 0;
+}
+
+export function isExpiringSoon(expiryDate: string, days = 30): boolean {
+  const remaining = getDaysUntilExpiry(expiryDate);
+  return remaining >= 0 && remaining <= days;
+}
+
+export function isExpiringWithinYear(expiryDate: string): boolean {
+  const remaining = getDaysUntilExpiry(expiryDate);
+  return remaining >= 0 && remaining <= 365;
 }
 
 export function getStockStatus(quantity: number, reorderThreshold: number): {
@@ -68,19 +87,24 @@ export function getStockStatus(quantity: number, reorderThreshold: number): {
   tone: 'nominal' | 'warning' | 'critical';
 } {
   if (quantity <= 0) {
-    return { label: 'Out of stock', tone: 'critical' };
+    return { label: 'Out of Stock', tone: 'critical' };
   }
   if (quantity <= reorderThreshold) {
-    return { label: 'Low stock', tone: 'warning' };
+    return { label: 'Low Stock', tone: 'warning' };
   }
-  return { label: 'In stock', tone: 'nominal' };
+  return { label: 'In Stock', tone: 'nominal' };
+}
+
+export function calculateMarginPct(cost: number, retail: number): number {
+  if (!retail || retail <= 0) return 0;
+  return Math.round(((retail - cost) / retail) * 100);
 }
 
 export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
+  const safe = Number.isFinite(amount) ? amount : 0;
+  const formatted = new Intl.NumberFormat('en-PH', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(amount);
+  }).format(Math.abs(safe));
+  return safe < 0 ? `-₱${formatted}` : `₱${formatted}`;
 }

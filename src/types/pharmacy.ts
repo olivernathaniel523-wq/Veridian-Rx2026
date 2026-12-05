@@ -16,6 +16,8 @@ export interface UserProfile {
   updatedAt?: Timestamp;
 }
 
+export type DrugClassification = 'Branded (Rx)' | 'Over-the-Counter (OTC)';
+
 export type MedicationCategory =
   | 'Antibiotics'
   | 'Cardiovascular'
@@ -41,14 +43,17 @@ export interface Medication {
   name: string;
   genericName: string;
   ndcCode: string;
+  classification: DrugClassification;
   category: MedicationCategory;
   dosageForm: DosageForm;
+  manufacturer: string;
   batchNumber: string;
   expiryDate: string; // YYYY-MM-DD
   quantity: number;
   reorderThreshold: number;
   unit: string;
   unitCost: number;
+  retailPrice: number;
   storageLocation: string;
   coldChain: boolean;
   supplierName: string;
@@ -72,6 +77,24 @@ export interface StockMovement {
   performedByUid: string;
   performedByName: string;
   performedByRole: UserRole;
+  createdAt?: Timestamp;
+}
+
+export type PaymentMethod = 'Cash' | 'Card' | 'Insurance';
+
+export interface SaleReceipt {
+  id: string;
+  receiptNumber: string;
+  customerRef: string;
+  paymentMethod: PaymentMethod;
+  totalUnits: number;
+  totalAmount: number;
+  totalCost: number;
+  itemSummary: string;
+  status: 'Completed';
+  sellerUid: string;
+  sellerName: string;
+  sellerRole: UserRole;
   createdAt?: Timestamp;
 }
 

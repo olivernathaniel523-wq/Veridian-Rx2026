@@ -3,11 +3,31 @@ import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+export const SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
+
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const firestoreDatabaseId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ??
+  'ai-studio-4f74d19f-5a2b-4552-82e1-50b779fa8a6e';
+export const db = getFirestore(app, firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+SCOPES.forEach((scope) => googleProvider.addScope(scope));
+
+let cachedGmailAccessToken: string | null = null;
+
+export function setGmailAccessToken(token: string | null): void {
+  cachedGmailAccessToken = token;
+}
+
+export function getGmailAccessToken(): string | null {
+  return cachedGmailAccessToken;
+}
+
+export function clearGmailAccessToken(): void {
+  cachedGmailAccessToken = null;
+}
 
 export enum OperationType {
   CREATE = 'create',

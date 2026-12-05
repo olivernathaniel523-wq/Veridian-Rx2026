@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   collection,
   limit,
@@ -12,17 +12,18 @@ import { AppShell } from '../components/AppShell';
 import { useAuth } from '../context/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { updateRestockRequestStatus } from '../lib/pharmacyService';
-import type { RestockRequest, StockMovement } from '../types/pharmacy';
+import { formatCurrency } from '../lib/validation';
+import type { RestockRequest, SaleReceipt, StockMovement } from '../types/pharmacy';
 
-type ViewTab = 'movements' | 'requests';
+type ViewTab = 'sales' | 'movements' | 'requests';
 
 export function MovementsPage() {
   const { authReady, firebaseUser, isAdmin, effectiveRole } = useAuth();
-  const [activeTab, setActiveTab] = useState<ViewTab>('movements');
+  const [activeTab, setActiveTab] = useState<ViewTab>('sales');
+  const [sales, setSales] = useState<SaleReceipt[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [requests, setRequests] = useState<RestockRequest[]>([]);
   const [loading, setLoading] = useState(true);
-  const [typeFilter, setTypeFilter] = useState<string>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const uid = firebaseUser?.uid;
@@ -31,6 +32,10 @@ export function MovementsPage() {
   useEffect(() => {
     if (!authReady || !uid) return;
     setLoading(true);
+
+    const salesQuery = adminScope
+      ? query(collection(db, 'sales'), orderBy('createdAt', 'desc'), limit(100))
+      : query(collection(db, 'sales'), where('sellerUid', '==', uid), limit(100));
 
     const movQuery = adminScope
       ? query(collection(db, 'stockMovements'), orderBy('createdAt', 'desc'), limit(100))
@@ -48,19 +53,28 @@ export function MovementsPage() {
           limit(100)
         );
 
-    const unsubMov = onSnapshot(
-      movQuery,
+    const unsubSales = onSnapshot(
+      salesQuery,
       (snap) => {
-        const list = snap.docs.map((d) => d.data() as StockMovement);
-        list.sort(
-          (a, b) =>
-            (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0)
-        );
-        setMovements(list);
+        const list = snap.docs.map((d) => d.data() as SaleReceipt);
+        list.sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+        setSales(list);
         setLoading(false);
       },
       (error) => {
         setLoading(false);
+        handleFirestoreError(error, OperationType.LIST, 'sales');
+      }
+    );
+
+    const unsubMov = onSnapshot(
+      movQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as StockMovement);
+        list.sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+        setMovements(list);
+      },
+      (error) => {
         handleFirestoreError(error, OperationType.LIST, 'stockMovements');
       }
     );
@@ -69,10 +83,7 @@ export function MovementsPage() {
       reqQuery,
       (snap) => {
         const list = snap.docs.map((d) => d.data() as RestockRequest);
-        list.sort(
-          (a, b) =>
-            (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0)
-        );
+        list.sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
         setRequests(list);
       },
       (error) => {
@@ -81,40 +92,32 @@ export function MovementsPage() {
     );
 
     return () => {
+      unsubSales();
       unsubMov();
       unsubReq();
     };
   }, [authReady, uid, adminScope]);
 
-  const filteredMovements = useMemo(() => {
-    if (typeFilter === 'all') return movements;
-    return movements.filter((m) => m.type === typeFilter);
-  }, [movements, typeFilter]);
-
-  function exportAuditCsv() {
+  function exportSalesCsv() {
     const headers = [
+      'Receipt',
       'Timestamp',
-      'Type',
-      'Medication',
-      'NDC',
-      'Delta',
-      'Previous Qty',
-      'New Qty',
-      'Performed By',
-      'Role',
-      'Reference',
+      'Seller',
+      'Customer / Ref',
+      'Payment',
+      'Units',
+      'Total',
+      'Items',
     ];
-    const rows = filteredMovements.map((m) => [
-      m.createdAt ? m.createdAt.toDate().toISOString() : '',
-      m.type,
-      m.medicationName,
-      m.ndcCode,
-      String(m.quantityDelta),
-      String(m.previousQuantity),
-      String(m.newQuantity),
-      m.performedByName,
-      m.performedByRole,
-      m.referenceNote,
+    const rows = sales.map((s) => [
+      s.receiptNumber,
+      s.createdAt ? s.createdAt.toDate().toISOString() : '',
+      s.sellerName,
+      s.customerRef,
+      s.paymentMethod,
+      String(s.totalUnits),
+      String(s.totalAmount),
+      s.itemSummary,
     ]);
     const csv = [headers, ...rows]
       .map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(','))
@@ -123,7 +126,7 @@ export function MovementsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `veridian-rx-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `veridian-rx-sales-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -147,38 +150,57 @@ export function MovementsPage() {
 
   return (
     <AppShell
-      title="Movements & Restock Queue"
-      breadcrumb="Veridian Rx / Movements & Restocks"
+      breadcrumb="Admin Panel / All Sales History"
       primaryAction={
-        activeTab === 'movements' && filteredMovements.length > 0 ? (
+        sales.length > 0 ? (
           <button
             type="button"
-            onClick={exportAuditCsv}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap shrink-0"
+            onClick={exportSalesCsv}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap shrink-0"
           >
-            <Download className="w-4 h-4 shrink-0" />
-            <span>Export audit CSV</span>
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Export Sales CSV</span>
           </button>
         ) : undefined
       }
     >
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
+            All Sales & Audit Ledger
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Pharmacy-wide POS receipts, inventory stock movements, and staff restock requests.
+          </p>
+        </div>
+
         <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
           <button
             type="button"
+            onClick={() => setActiveTab('sales')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              activeTab === 'sales'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            POS Receipts ({sales.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('movements')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               activeTab === 'movements'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Stock Movement Ledger ({movements.length})
+            Stock Movements ({movements.length})
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('requests')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               activeTab === 'requests'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -187,52 +209,85 @@ export function MovementsPage() {
             Restock Requests ({requests.length})
           </button>
         </div>
-
-        {activeTab === 'movements' && (
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-            {(
-              [
-                { id: 'all', label: 'All events' },
-                { id: 'dispense', label: 'Dispense' },
-                { id: 'restock', label: 'Restock' },
-                { id: 'write_off', label: 'Write-off' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setTypeFilter(opt.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  typeFilter === opt.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
-      {activeTab === 'movements' ? (
+      {activeTab === 'sales' ? (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           {loading ? (
             <div className="p-6 space-y-3">
-              {[1, 2, 3, 4].map((i) => (
+              {[1, 2, 3].map((i) => (
                 <div key={i} className="h-10 bg-slate-100 rounded-lg animate-pulse" />
               ))}
             </div>
-          ) : filteredMovements.length === 0 ? (
-            <div className="p-12 text-center">
-              <p className="text-base font-medium text-slate-900 mb-1">
-                No stock movements recorded yet
-              </p>
-              <p className="text-sm text-slate-500">
-                {adminScope
-                  ? 'Dispensing, restocking, and write-off events will appear here automatically.'
-                  : 'Your personal dispensing transactions will appear here once recorded.'}
-              </p>
+          ) : sales.length === 0 ? (
+            <div className="p-12 text-center text-sm text-slate-500">
+              No POS sales recorded yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                    <th className="py-3 px-4">Receipt</th>
+                    <th className="py-3 px-4">Date & Hour</th>
+                    <th className="py-3 px-4">Seller</th>
+                    <th className="py-3 px-4">Customer / Ref</th>
+                    <th className="py-3 px-4">Payment</th>
+                    <th className="py-3 px-4 text-right">Units</th>
+                    <th className="py-3 px-4 text-right">Total</th>
+                    <th className="py-3 px-4 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-sm">
+                  {sales.map((s) => (
+                    <tr key={s.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4 font-mono font-medium text-slate-900">
+                        {s.receiptNumber}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-500 tabular-nums">
+                        {s.createdAt
+                          ? s.createdAt.toDate().toLocaleString([], {
+                              year: 'numeric',
+                              month: '2-digit',
+                              day: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : 'Pending'}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-700">
+                        {s.sellerName}
+                      </td>
+                      <td className="py-3 px-4 text-sm text-slate-800">
+                        <div>{s.customerRef}</div>
+                        <div className="text-xs text-slate-400 truncate max-w-xs">
+                          {s.itemSummary}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-700">
+                        {s.paymentMethod}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums">
+                        {s.totalUnits}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-medium tabular-nums">
+                        {formatCurrency(s.totalAmount)}
+                      </td>
+                      <td className="py-3 px-4 text-right text-xs font-medium text-emerald-700">
+                        {s.status}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : activeTab === 'movements' ? (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          {movements.length === 0 ? (
+            <div className="p-12 text-center text-sm text-slate-500">
+              No stock movements recorded yet.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -244,12 +299,12 @@ export function MovementsPage() {
                     <th className="py-3 px-4">Event</th>
                     <th className="py-3 px-4 text-right">Delta</th>
                     <th className="py-3 px-4 text-right">Balance</th>
-                    <th className="py-3 px-4">Performed by</th>
+                    <th className="py-3 px-4">Performed By</th>
                     <th className="py-3 px-4">Reference</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm">
-                  {filteredMovements.map((m) => (
+                  {movements.map((m) => (
                     <tr key={m.id} className="hover:bg-slate-50/70">
                       <td className="py-3 px-4 font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
                         {m.createdAt
@@ -266,7 +321,7 @@ export function MovementsPage() {
                           {m.medicationName}
                         </div>
                         <div className="font-mono text-xs text-slate-500">
-                          NDC {m.ndcCode}
+                          {m.ndcCode}
                         </div>
                       </td>
                       <td className="py-3 px-4 text-xs font-medium capitalize text-slate-700">
@@ -283,10 +338,7 @@ export function MovementsPage() {
                         {m.previousQuantity} → {m.newQuantity}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-700">
-                        <span className="font-medium text-slate-900">
-                          {m.performedByName}
-                        </span>{' '}
-                        · {m.performedByRole === 'admin' ? 'Admin' : 'Staff'}
+                        {m.performedByName} · {m.performedByRole}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600 max-w-xs truncate">
                         {m.referenceNote || '—'}
@@ -301,13 +353,8 @@ export function MovementsPage() {
       ) : (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           {requests.length === 0 ? (
-            <div className="p-12 text-center">
-              <p className="text-base font-medium text-slate-900 mb-1">
-                No restock requests submitted
-              </p>
-              <p className="text-sm text-slate-500">
-                Staff can submit replenishment requests from any medication row in the Inventory view.
-              </p>
+            <div className="p-12 text-center text-sm text-slate-500">
+              No restock requests submitted yet.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -315,9 +362,9 @@ export function MovementsPage() {
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
                     <th className="py-3 px-4">Medication</th>
-                    <th className="py-3 px-4 text-right">Qty Requested</th>
+                    <th className="py-3 px-4 text-right">Qty</th>
                     <th className="py-3 px-4">Urgency</th>
-                    <th className="py-3 px-4">Requested by</th>
+                    <th className="py-3 px-4">Requested By</th>
                     <th className="py-3 px-4">Notes</th>
                     <th className="py-3 px-4">Status</th>
                     {adminScope && <th className="py-3 px-4 text-right">Review</th>}
@@ -326,29 +373,14 @@ export function MovementsPage() {
                 <tbody className="divide-y divide-slate-200 text-sm">
                   {requests.map((req) => (
                     <tr key={req.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-slate-900">
-                          {req.medicationName}
-                        </div>
-                        <div className="font-mono text-xs text-slate-500">
-                          NDC {req.ndcCode}
-                        </div>
+                      <td className="py-3 px-4 font-medium text-slate-900">
+                        {req.medicationName}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900">
+                      <td className="py-3 px-4 text-right font-mono tabular-nums">
                         {req.requestedQuantity}
                       </td>
                       <td className="py-3 px-4 text-xs font-medium capitalize">
-                        <span
-                          className={
-                            req.urgency === 'critical'
-                              ? 'text-red-700'
-                              : req.urgency === 'urgent'
-                                ? 'text-amber-700'
-                                : 'text-slate-600'
-                          }
-                        >
-                          {req.urgency}
-                        </span>
+                        {req.urgency}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-700">
                         {req.requestedByName}
@@ -357,17 +389,7 @@ export function MovementsPage() {
                         {req.notes || '—'}
                       </td>
                       <td className="py-3 px-4 text-xs font-medium capitalize">
-                        <span
-                          className={
-                            req.status === 'fulfilled' || req.status === 'approved'
-                              ? 'text-emerald-700'
-                              : req.status === 'declined'
-                                ? 'text-red-700'
-                                : 'text-amber-700'
-                          }
-                        >
-                          {req.status}
-                        </span>
+                        {req.status}
                       </td>
                       {adminScope && (
                         <td className="py-3 px-4 text-right">
@@ -379,7 +401,7 @@ export function MovementsPage() {
                                 onClick={() =>
                                   void handleRequestDecision(req, 'approved')
                                 }
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-md"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-md"
                               >
                                 <Check className="w-3.5 h-3.5" />
                                 <span>Approve</span>

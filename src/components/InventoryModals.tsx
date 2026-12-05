@@ -1,12 +1,21 @@
-import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Check, Search, X } from 'lucide-react';
 import {
+  calculateMarginPct,
   DOSAGE_FORMS,
+  DRUG_CLASSIFICATIONS,
+  formatCurrency,
   MEDICATION_CATEGORIES,
   RESTOCK_URGENCIES,
 } from '../lib/validation';
+import {
+  PHARMA_MANUFACTURERS,
+  type DrugReferenceItem,
+} from '../lib/drugReference';
+import { useDrugReferences } from '../context/DrugReferenceContext';
 import type {
   DosageForm,
+  DrugClassification,
   Medication,
   MedicationCategory,
   MovementType,
@@ -17,19 +26,28 @@ import type { MedicationInput } from '../lib/pharmacyService';
 interface ModalShellProps {
   title: string;
   subtitle?: string;
+  maxWidthClass?: string;
   onClose: () => void;
   children: React.ReactNode;
 }
 
-function ModalShell({ title, subtitle, onClose, children }: ModalShellProps) {
+function ModalShell({
+  title,
+  subtitle,
+  maxWidthClass = 'max-w-xl',
+  onClose,
+  children,
+}: ModalShellProps) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/45"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-lg">
-        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-slate-200">
+      <div
+        className={`bg-white border border-slate-200 rounded-xl ${maxWidthClass} w-full max-h-[90vh] overflow-y-auto shadow-xl`}
+      >
+        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-slate-200 sticky top-0 bg-white z-10">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
             {subtitle && (
@@ -51,112 +69,6 @@ function ModalShell({ title, subtitle, onClose, children }: ModalShellProps) {
   );
 }
 
-export function DispenseModal({
-  medication,
-  onClose,
-  onSubmit,
-}: {
-  medication: Medication;
-  onClose: () => void;
-  onSubmit: (quantity: number, note: string) => Promise<void>;
-}) {
-  const [qty, setQty] = useState(1);
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleFormSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    if (qty <= 0 || qty > medication.quantity) {
-      setError(`Enter a quantity between 1 and ${medication.quantity}.`);
-      return;
-    }
-    if (!note.trim()) {
-      setError('Enter a prescription number or dispensing reference note.');
-      return;
-    }
-    setBusy(true);
-    try {
-      await onSubmit(qty, note.trim());
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to dispense stock.');
-      setBusy(false);
-    }
-  }
-
-  return (
-    <ModalShell
-      title="Dispense medication"
-      subtitle={`${medication.name} · NDC ${medication.ndcCode} · Batch ${medication.batchNumber}`}
-      onClose={onClose}
-    >
-      <form onSubmit={handleFormSubmit} className="space-y-4">
-        <div className="flex items-center justify-between py-2.5 px-3.5 rounded-lg bg-slate-50 border border-slate-200 text-sm">
-          <span className="text-slate-600">Available on hand</span>
-          <span className="font-mono font-medium text-slate-900 tabular-nums">
-            {medication.quantity} {medication.unit}
-          </span>
-        </div>
-
-        {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
-            {error}
-          </div>
-        )}
-
-        <div>
-          <label className="block text-sm font-medium text-slate-800 mb-1.5">
-            Quantity to dispense ({medication.unit})
-          </label>
-          <input
-            type="number"
-            min={1}
-            max={medication.quantity}
-            required
-            value={qty}
-            onChange={(e) => setQty(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono tabular-nums focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
-          />
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-slate-800 mb-1.5">
-            Prescription / Ward reference
-          </label>
-          <input
-            type="text"
-            required
-            maxLength={200}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="RX-48219 · Outpatient Window 2"
-            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
-          />
-        </div>
-
-        <div className="flex items-center justify-end gap-3 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-sm font-medium text-slate-700 hover:text-slate-900 rounded-lg border border-slate-200"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={busy || medication.quantity <= 0}
-            className="px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-60"
-          >
-            {busy ? 'Recording...' : 'Confirm dispense'}
-          </button>
-        </div>
-      </form>
-    </ModalShell>
-  );
-}
-
 export function StockAdjustModal({
   medication,
   onClose,
@@ -167,7 +79,7 @@ export function StockAdjustModal({
   onSubmit: (type: MovementType, quantity: number, note: string) => Promise<void>;
 }) {
   const [type, setType] = useState<MovementType>('restock');
-  const [qty, setQty] = useState(50);
+  const [qty, setQty] = useState(25);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -185,7 +97,11 @@ export function StockAdjustModal({
     }
     setBusy(true);
     try {
-      await onSubmit(type, qty, note.trim() || (type === 'restock' ? 'PO Restock Shipment' : 'Inventory write-off'));
+      await onSubmit(
+        type,
+        qty,
+        note.trim() || (type === 'restock' ? 'PO Restock Shipment' : 'Inventory write-off')
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to adjust stock.');
@@ -195,7 +111,7 @@ export function StockAdjustModal({
 
   return (
     <ModalShell
-      title="Restock or adjust stock"
+      title="Restock or adjust batch"
       subtitle={`${medication.name} · Current: ${medication.quantity} ${medication.unit}`}
       onClose={onClose}
     >
@@ -213,7 +129,7 @@ export function StockAdjustModal({
           <select
             value={type}
             onChange={(e) => setType(e.target.value as MovementType)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-emerald-700 focus:outline-none"
           >
             <option value="restock">Receive shipment (+)</option>
             <option value="write_off">Expired / Damaged write-off (-)</option>
@@ -232,7 +148,7 @@ export function StockAdjustModal({
             required
             value={qty}
             onChange={(e) => setQty(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono tabular-nums focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
           />
         </div>
 
@@ -246,7 +162,7 @@ export function StockAdjustModal({
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="PO-2026-1142 · Lot verified"
-            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-emerald-700 focus:outline-none"
           />
         </div>
 
@@ -261,7 +177,7 @@ export function StockAdjustModal({
           <button
             type="submit"
             disabled={busy}
-            className="px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-60"
+            className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60"
           >
             {busy ? 'Updating...' : 'Apply stock change'}
           </button>
@@ -331,7 +247,7 @@ export function RestockRequestModal({
               required
               value={qty}
               onChange={(e) => setQty(Number(e.target.value))}
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono tabular-nums focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
             />
           </div>
           <div>
@@ -341,7 +257,7 @@ export function RestockRequestModal({
             <select
               value={urgency}
               onChange={(e) => setUrgency(e.target.value as RestockUrgency)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm capitalize focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm capitalize focus:border-emerald-700 focus:outline-none"
             >
               {RESTOCK_URGENCIES.map((u) => (
                 <option key={u} value={u}>
@@ -361,8 +277,8 @@ export function RestockRequestModal({
             maxLength={240}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="High outpatient demand; shelf stock below reorder threshold."
-            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+            placeholder="Counter stock running low; needed for upcoming shift."
+            className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-emerald-700 focus:outline-none"
           />
         </div>
 
@@ -377,7 +293,7 @@ export function RestockRequestModal({
           <button
             type="submit"
             disabled={busy}
-            className="px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-60"
+            className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60"
           >
             {busy ? 'Submitting...' : 'Send restock request'}
           </button>
@@ -387,47 +303,210 @@ export function RestockRequestModal({
   );
 }
 
+function splitGenericAndStrength(raw: string): { generic: string; strength: string } {
+  const match = raw.match(/^(.*?)\s+(\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|mL|U\/mL|IU|%|mg\/\d*mL).*)$/i);
+  if (match) {
+    return { generic: match[1].trim(), strength: match[2].trim() };
+  }
+  return { generic: raw.trim(), strength: '' };
+}
+
 export function MedicationFormModal({
   initial,
+  prefillReference,
   onClose,
   onSubmit,
 }: {
   initial?: Medication | null;
+  prefillReference?: DrugReferenceItem | null;
   onClose: () => void;
   onSubmit: (data: MedicationInput) => Promise<void>;
 }) {
-  const [name, setName] = useState(initial?.name ?? '');
-  const [genericName, setGenericName] = useState(initial?.genericName ?? '');
-  const [ndcCode, setNdcCode] = useState(initial?.ndcCode ?? '');
+  const { references } = useDrugReferences();
+  const initialSplit = splitGenericAndStrength(initial?.genericName ?? '');
+  const initialQty = initial?.quantity ?? (prefillReference ? prefillReference.boxes * prefillReference.banigPerBox * prefillReference.pcsPerBanig : 500);
+  const initialBoxes = initial
+    ? Math.max(1, Math.floor(initialQty / 100))
+    : prefillReference?.boxes ?? 5;
+  const initialBanigPerBox = initial
+    ? initialQty % 100 === 0
+      ? 10
+      : Math.max(1, Math.floor(initialQty / 10))
+    : prefillReference?.banigPerBox ?? 10;
+  const initialPcsPerBanig = initial
+    ? initialQty % 10 === 0
+      ? 10
+      : 1
+    : prefillReference?.pcsPerBanig ?? 10;
+
+  const initialMfgRaw = initial?.manufacturer ?? prefillReference?.manufacturer ?? '';
+  const initialMfgInList = initialMfgRaw
+    ? PHARMA_MANUFACTURERS.includes(initialMfgRaw)
+    : false;
+
+  const [refQuery, setRefQuery] = useState('');
+  const [showRefResults, setShowRefResults] = useState(false);
+  const [vitaminsOnly, setVitaminsOnly] = useState(false);
+  const [autoFilledLabel, setAutoFilledLabel] = useState<string | null>(
+    prefillReference ? `${prefillReference.brandName} (${prefillReference.strength})` : null
+  );
+
+  const [name, setName] = useState(initial?.name ?? prefillReference?.brandName ?? '');
+  const [genericBase, setGenericBase] = useState(
+    initial ? initialSplit.generic : prefillReference?.genericName ?? ''
+  );
+  const [strength, setStrength] = useState(
+    initial ? initialSplit.strength : prefillReference?.strength ?? '500 mg'
+  );
+  const [ndcCode, setNdcCode] = useState(
+    initial?.ndcCode ?? prefillReference?.skuCode ?? ''
+  );
+  const [batchNumber, setBatchNumber] = useState(() => {
+    if (initial?.batchNumber) return initial.batchNumber;
+    if (prefillReference) {
+      const part = prefillReference.skuCode.split('-')[1] || 'RX';
+      return `B26-${part}-${Math.floor(10 + Math.random() * 89)}`;
+    }
+    return '';
+  });
   const [category, setCategory] = useState<MedicationCategory>(
-    initial?.category ?? 'Antibiotics'
+    initial?.category ?? prefillReference?.category ?? 'Antibiotics'
+  );
+  const [classification, setClassification] = useState<DrugClassification>(
+    initial?.classification ?? prefillReference?.classification ?? 'Branded (Rx)'
   );
   const [dosageForm, setDosageForm] = useState<DosageForm>(
-    initial?.dosageForm ?? 'Tablet'
+    initial?.dosageForm ?? prefillReference?.dosageForm ?? 'Tablet'
   );
-  const [batchNumber, setBatchNumber] = useState(initial?.batchNumber ?? '');
-  const [expiryDate, setExpiryDate] = useState(initial?.expiryDate ?? '2027-12-31');
-  const [quantity, setQuantity] = useState(initial?.quantity ?? 100);
-  const [reorderThreshold, setReorderThreshold] = useState(
-    initial?.reorderThreshold ?? 25
-  );
-  const [unit, setUnit] = useState(initial?.unit ?? 'tablets');
-  const [unitCost, setUnitCost] = useState(initial?.unitCost ?? 1.25);
   const [storageLocation, setStorageLocation] = useState(
-    initial?.storageLocation ?? 'Bay A-01'
+    initial?.storageLocation ?? prefillReference?.shelfLocation ?? 'Bay A-01'
   );
-  const [coldChain, setColdChain] = useState(initial?.coldChain ?? false);
+
+  const [manufacturerChoice, setManufacturerChoice] = useState<string>(
+    initialMfgRaw
+      ? initialMfgInList
+        ? initialMfgRaw
+        : '__custom__'
+      : ''
+  );
+  const [customManufacturer, setCustomManufacturer] = useState(
+    initialMfgRaw && !initialMfgInList ? initialMfgRaw : ''
+  );
+
+  const [boxes, setBoxes] = useState(initialBoxes);
+  const [banigPerBox, setBanigPerBox] = useState(initialBanigPerBox);
+  const [pcsPerBanig, setPcsPerBanig] = useState(initialPcsPerBanig);
+  const [quantity, setQuantity] = useState(initialQty);
+
+  const [reorderThreshold, setReorderThreshold] = useState(
+    initial?.reorderThreshold ?? prefillReference?.reorderThreshold ?? 50
+  );
+  const [unit, setUnit] = useState(initial?.unit ?? prefillReference?.unit ?? 'pcs');
+  const [unitCost, setUnitCost] = useState(
+    initial?.unitCost ?? prefillReference?.unitCost ?? 4.2
+  );
+  const [retailPrice, setRetailPrice] = useState(
+    initial?.retailPrice ?? prefillReference?.retailPrice ?? 12.5
+  );
+  const [expiryDate, setExpiryDate] = useState(initial?.expiryDate ?? '2027-12-31');
+  const [coldChain, setColdChain] = useState(
+    initial?.coldChain ?? prefillReference?.coldChain ?? false
+  );
   const [supplierName, setSupplierName] = useState(
     initial?.supplierName ?? 'McKesson Pharmaceutical'
   );
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const referenceMatches = useMemo(() => {
+    const q = refQuery.trim().toLowerCase();
+    return references.filter((item) => {
+      if (vitaminsOnly && !item.isVitamin) return false;
+      if (!q) return vitaminsOnly || showRefResults;
+      return (
+        item.brandName.toLowerCase().includes(q) ||
+        item.genericName.toLowerCase().includes(q) ||
+        item.strength.toLowerCase().includes(q) ||
+        item.skuCode.toLowerCase().includes(q) ||
+        item.manufacturer.toLowerCase().includes(q) ||
+        item.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [references, refQuery, vitaminsOnly, showRefResults]);
+
+  function applyDrugReference(item: DrugReferenceItem) {
+    setName(item.brandName);
+    setGenericBase(item.genericName);
+    setStrength(item.strength);
+    setNdcCode(item.skuCode);
+    if (!batchNumber.trim()) {
+      const codePart = item.skuCode.split('-')[1] || 'RX';
+      setBatchNumber(`B26-${codePart}-${Math.floor(10 + Math.random() * 89)}`);
+    }
+    setCategory(item.category);
+    setClassification(item.classification);
+    setDosageForm(item.dosageForm);
+    setStorageLocation(item.shelfLocation);
+    if (PHARMA_MANUFACTURERS.includes(item.manufacturer)) {
+      setManufacturerChoice(item.manufacturer);
+      setCustomManufacturer('');
+    } else {
+      setManufacturerChoice('__custom__');
+      setCustomManufacturer(item.manufacturer);
+    }
+    setBoxes(item.boxes);
+    setBanigPerBox(item.banigPerBox);
+    setPcsPerBanig(item.pcsPerBanig);
+    setQuantity(item.boxes * item.banigPerBox * item.pcsPerBanig);
+    setUnit(item.unit);
+    setUnitCost(item.unitCost);
+    setRetailPrice(item.retailPrice);
+    setReorderThreshold(item.reorderThreshold);
+    setColdChain(item.coldChain);
+    setAutoFilledLabel(`${item.brandName} (${item.strength})`);
+    setShowRefResults(false);
+    setVitaminsOnly(false);
+    setError(null);
+  }
+
+  function handleBoxesChange(nextBoxes: number) {
+    const safe = Math.max(0, Math.round(nextBoxes));
+    setBoxes(safe);
+    setQuantity(safe * Math.max(1, banigPerBox) * Math.max(1, pcsPerBanig));
+  }
+
+  function handleBanigChange(nextBanig: number) {
+    const safe = Math.max(1, Math.round(nextBanig));
+    setBanigPerBox(safe);
+    setQuantity(Math.max(0, boxes) * safe * Math.max(1, pcsPerBanig));
+  }
+
+  function handlePcsPerBanigChange(nextPcs: number) {
+    const safe = Math.max(1, Math.round(nextPcs));
+    setPcsPerBanig(safe);
+    setQuantity(Math.max(0, boxes) * Math.max(1, banigPerBox) * safe);
+  }
+
+  const resolvedManufacturer =
+    manufacturerChoice === '__custom__'
+      ? customManufacturer.trim()
+      : manufacturerChoice.trim();
+
+  const totalBanigCount = Math.max(0, boxes) * Math.max(1, banigPerBox);
+  const calcMatchesTotal =
+    Math.max(0, boxes) * Math.max(1, banigPerBox) * Math.max(1, pcsPerBanig) === quantity;
+  const marginPct = calculateMarginPct(unitCost, retailPrice);
 
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!/^[0-9-]+$/.test(ndcCode.trim()) || ndcCode.trim().length < 4) {
-      setError('NDC code must contain only digits and hyphens (minimum 4 characters).');
+    if (!/^[a-zA-Z0-9-]+$/.test(ndcCode.trim()) || ndcCode.trim().length < 3) {
+      setError('SKU Code must contain only letters, digits, and hyphens (min 3 chars).');
+      return;
+    }
+    if (!resolvedManufacturer || resolvedManufacturer.length < 2) {
+      setError('Please select or enter a drug manufacturer.');
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate.trim())) {
@@ -435,23 +514,33 @@ export function MedicationFormModal({
       return;
     }
 
+    const cleanGeneric = genericBase.trim();
+    const cleanStrength = strength.trim();
+    const combinedGeneric =
+      cleanStrength && !cleanGeneric.toLowerCase().includes(cleanStrength.toLowerCase())
+        ? `${cleanGeneric} ${cleanStrength}`
+        : cleanGeneric;
+
     setBusy(true);
     try {
       await onSubmit({
-        name,
-        genericName,
-        ndcCode,
+        name: name.trim(),
+        genericName: combinedGeneric,
+        ndcCode: ndcCode.trim(),
+        classification,
         category,
         dosageForm,
-        batchNumber,
-        expiryDate,
+        manufacturer: resolvedManufacturer,
+        batchNumber: batchNumber.trim(),
+        expiryDate: expiryDate.trim(),
         quantity,
         reorderThreshold,
-        unit,
+        unit: unit.trim() || 'pcs',
         unitCost,
-        storageLocation,
+        retailPrice,
+        storageLocation: storageLocation.trim(),
         coldChain,
-        supplierName,
+        supplierName: supplierName.trim() || resolvedManufacturer,
       });
       onClose();
     } catch (err) {
@@ -460,10 +549,14 @@ export function MedicationFormModal({
     }
   }
 
+  const showDropdownList =
+    showRefResults || vitaminsOnly || refQuery.trim().length > 0;
+
   return (
     <ModalShell
-      title={initial ? 'Edit medication record' : 'Add medication to formulary'}
-      subtitle="Master catalog fields are restricted to Pharmacy Administrators."
+      title={initial ? 'Edit Medication Batch' : 'Add New Medication Batch'}
+      subtitle="Admin-only catalog entry with real-time stock and expiration tracking."
+      maxWidthClass="max-w-2xl"
       onClose={onClose}
     >
       <form onSubmit={handleFormSubmit} className="space-y-4">
@@ -473,10 +566,135 @@ export function MedicationFormModal({
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {/* Search Drug Reference to Auto-Fill Card */}
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+              <Search className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span>Search Drug Reference to Auto-Fill</span>
+            </div>
+            {showDropdownList && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRefResults(false);
+                  setVitaminsOnly(false);
+                  setRefQuery('');
+                }}
+                className="text-xs font-medium text-slate-500 hover:text-slate-900"
+              >
+                Close results
+              </button>
+            )}
+          </div>
+
+          <p className="text-xs text-slate-500 leading-relaxed">
+            Search any medication, strength, or vitamin (e.g. &quot;Biogesic&quot;, &quot;Solmux Advance&quot;, &quot;Vitamins&quot;, &quot;Enervon-C&quot;) to view product details, brand info, and auto-fill packaging.
+          </p>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={refQuery}
+                onChange={(e) => {
+                  setRefQuery(e.target.value);
+                  setVitaminsOnly(false);
+                  setShowRefResults(true);
+                }}
+                placeholder="Type any letter or drug name (e.g. A, B, P, Sol...)"
+                className="w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setVitaminsOnly(false);
+                setShowRefResults(true);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0B1220] hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Search Drug</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRefQuery('');
+                setVitaminsOnly(true);
+                setShowRefResults(true);
+              }}
+              className="inline-flex items-center justify-center px-3.5 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              All Vitamins
+            </button>
+          </div>
+
+          {autoFilledLabel && !showDropdownList && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-900">
+              <span className="inline-flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                Auto-filled packaging and Peso pricing for <strong>{autoFilledLabel}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setAutoFilledLabel(null)}
+                className="text-emerald-700 hover:underline font-medium"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {showDropdownList && (
+            <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 max-h-52 overflow-y-auto">
+              {referenceMatches.length === 0 ? (
+                <p className="p-3 text-xs text-slate-500 text-center">
+                  No reference match for &quot;{refQuery}&quot;. Enter details manually below.
+                </p>
+              ) : (
+                referenceMatches.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => applyDrugReference(item)}
+                    className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50/60 transition-colors flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                        <span>{item.brandName}</span>
+                        {item.isCustom && (
+                          <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
+                            Custom
+                          </span>
+                        )}
+                        <span className="font-normal text-slate-500">
+                          · {item.genericName} {item.strength}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                        {item.manufacturer} · {item.classification} · {item.boxes} box × {item.banigPerBox} banig × {item.pcsPerBanig} {item.unit}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-xs font-mono font-semibold text-emerald-700 tabular-nums">
+                        {formatCurrency(item.retailPrice)}
+                      </p>
+                      <p className="text-[11px] text-slate-400">Auto-Fill</p>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Brand / Generic */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Brand / Dispense Name
+              Brand / Product Name
             </label>
             <input
               type="text"
@@ -485,31 +703,32 @@ export function MedicationFormModal({
               maxLength={120}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Amoxicillin Trihydrate 500mg"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-700 focus:outline-none"
+              placeholder="e.g. Amoxicillin Trihydrate"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
             />
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Generic Ingredient
+              Generic Name
             </label>
             <input
               type="text"
               required
               minLength={2}
-              maxLength={120}
-              value={genericName}
-              onChange={(e) => setGenericName(e.target.value)}
-              placeholder="Amoxicillin"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-700 focus:outline-none"
+              maxLength={100}
+              value={genericBase}
+              onChange={(e) => setGenericBase(e.target.value)}
+              placeholder="e.g. Amoxicillin"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {/* SKU / Batch */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              NDC Code
+              SKU Code
             </label>
             <input
               type="text"
@@ -517,13 +736,13 @@ export function MedicationFormModal({
               maxLength={32}
               value={ndcCode}
               onChange={(e) => setNdcCode(e.target.value)}
-              placeholder="0093-3109-05"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-teal-700 focus:outline-none"
+              placeholder="e.g. RX-AMX-500"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
             />
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Batch / Lot #
+              Batch Number
             </label>
             <input
               type="text"
@@ -532,25 +751,14 @@ export function MedicationFormModal({
               maxLength={40}
               value={batchNumber}
               onChange={(e) => setBatchNumber(e.target.value)}
-              placeholder="AMX-2604A"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-teal-700 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Expiry Date
-            </label>
-            <input
-              type="date"
-              required
-              value={expiryDate}
-              onChange={(e) => setExpiryDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-teal-700 focus:outline-none"
+              placeholder="e.g. B26-AMX-09"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {/* Category / Classification */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
               Therapeutic Category
@@ -558,7 +766,7 @@ export function MedicationFormModal({
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as MedicationCategory)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-700 focus:outline-none"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
             >
               {MEDICATION_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -569,12 +777,32 @@ export function MedicationFormModal({
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
+              Product Classification
+            </label>
+            <select
+              value={classification}
+              onChange={(e) => setClassification(e.target.value as DrugClassification)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+            >
+              {DRUG_CLASSIFICATIONS.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Dosage Form / Strength / Shelf Location */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="sm:col-span-3">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
               Dosage Form
             </label>
             <select
               value={dosageForm}
               onChange={(e) => setDosageForm(e.target.value as DosageForm)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-700 focus:outline-none"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
             >
               {DOSAGE_FORMS.map((form) => (
                 <option key={form} value={form}>
@@ -583,26 +811,218 @@ export function MedicationFormModal({
               ))}
             </select>
           </div>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div>
+          <div className="sm:col-span-3">
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              On Hand
+              Strength
             </label>
             <input
-              type="number"
-              min={0}
-              max={1000000}
-              required
-              value={quantity}
-              onChange={(e) => setQuantity(Number(e.target.value))}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums focus:border-teal-700 focus:outline-none"
+              type="text"
+              maxLength={32}
+              value={strength}
+              onChange={(e) => setStrength(e.target.value)}
+              placeholder="500 mg"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
             />
+          </div>
+          <div className="sm:col-span-6">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Shelf / Bin Location
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={60}
+              value={storageLocation}
+              onChange={(e) => setStorageLocation(e.target.value)}
+              placeholder="Bay A-01"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Drug Manufacturer & Supplier */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Drug Manufacturer
+            </label>
+            <select
+              value={manufacturerChoice}
+              onChange={(e) => setManufacturerChoice(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+            >
+              <option value="" disabled>
+                Select pharmaceutical manufacturer...
+              </option>
+              {PHARMA_MANUFACTURERS.map((mfg) => (
+                <option key={mfg} value={mfg}>
+                  {mfg}
+                </option>
+              ))}
+              <option value="__custom__">Other / Custom Manufacturer...</option>
+            </select>
+            {manufacturerChoice === '__custom__' && (
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={80}
+                value={customManufacturer}
+                onChange={(e) => setCustomManufacturer(e.target.value)}
+                placeholder="Enter manufacturer name"
+                className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+              />
+            )}
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Reorder Min
+              Distributor / Supplier
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={80}
+              value={supplierName}
+              onChange={(e) => setSupplierName(e.target.value)}
+              placeholder="McKesson Pharmaceutical"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Box & Banig Stock Calculator */}
+        <div className="border-t border-slate-200 pt-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-900">
+              Box &amp; Banig Stock Calculator
+            </span>
+            <span className="text-xs font-mono text-emerald-700 font-medium tabular-nums">
+              {boxes} box × {banigPerBox} banig/box × {pcsPerBanig} {unit || 'pcs'}/banig ={' '}
+              {quantity} total {unit || 'pcs'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Boxes
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={10000}
+                value={boxes}
+                onChange={(e) => handleBoxesChange(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Banig / Box
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={banigPerBox}
+                onChange={(e) => handleBanigChange(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Pcs / Banig
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={pcsPerBanig}
+                onChange={(e) => handlePcsPerBanigChange(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Total Pcs (Live Stock)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={1000000}
+                required
+                value={quantity}
+                onChange={(e) => setQuantity(Math.max(0, Math.round(Number(e.target.value))))}
+                className="w-full rounded-lg border border-emerald-300 bg-emerald-50/70 px-3 py-2 text-sm font-mono font-semibold text-emerald-700 tabular-nums focus:border-emerald-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs text-slate-600 tabular-nums">
+            Current batch equivalence:{' '}
+            {calcMatchesTotal ? (
+              <>
+                <strong className="font-semibold text-slate-900">{boxes} box</strong> (
+                {totalBanigCount} full banig · {quantity} {unit || 'pcs'} total)
+              </>
+            ) : (
+              <>
+                <strong className="font-semibold text-slate-900">
+                  {quantity} {unit || 'pcs'} total
+                </strong>{' '}
+                (custom live count)
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Peso Pricing, Threshold, Unit & Expiration */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-1">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Cost (₱)
+            </label>
+            <div className="relative">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500">
+                ₱
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step="0.01"
+                required
+                value={unitCost}
+                onChange={(e) => setUnitCost(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-200 pl-7 pr-2.5 py-2 text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Retail (₱)
+            </label>
+            <div className="relative">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500">
+                ₱
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step="0.01"
+                required
+                value={retailPrice}
+                onChange={(e) => setRetailPrice(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-200 pl-7 pr-2.5 py-2 text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Min Stock
             </label>
             <input
               type="number"
@@ -611,9 +1031,10 @@ export function MedicationFormModal({
               required
               value={reorderThreshold}
               onChange={(e) => setReorderThreshold(Number(e.target.value))}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums focus:border-teal-700 focus:outline-none"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
             />
           </div>
+
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
               Unit
@@ -624,69 +1045,41 @@ export function MedicationFormModal({
               maxLength={24}
               value={unit}
               onChange={(e) => setUnit(e.target.value)}
-              placeholder="tablets"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-700 focus:outline-none"
+              placeholder="pcs"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
             />
           </div>
-          <div>
+
+          <div className="col-span-2 sm:col-span-1">
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Unit Cost ($)
+              Expiry Date
             </label>
             <input
-              type="number"
-              min={0}
-              max={100000}
-              step="0.01"
+              type="date"
               required
-              value={unitCost}
-              onChange={(e) => setUnitCost(Number(e.target.value))}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums focus:border-teal-700 focus:outline-none"
+              value={expiryDate}
+              onChange={(e) => setExpiryDate(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-mono focus:border-emerald-700 focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Storage Location
-            </label>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
             <input
-              type="text"
-              required
-              maxLength={60}
-              value={storageLocation}
-              onChange={(e) => setStorageLocation(e.target.value)}
-              placeholder="Bay A-04"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-700 focus:outline-none"
+              type="checkbox"
+              checked={coldChain}
+              onChange={(e) => setColdChain(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
             />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Supplier
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={80}
-              value={supplierName}
-              onChange={(e) => setSupplierName(e.target.value)}
-              placeholder="McKesson Pharmaceutical"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-700 focus:outline-none"
-            />
-          </div>
+            <span>Requires refrigerated cold-chain storage (2–8°C)</span>
+          </label>
+          <span className="text-xs font-mono text-emerald-700 tabular-nums">
+            Profit margin: {marginPct}% ({formatCurrency(Math.max(0, retailPrice - unitCost))}/{unit || 'pc'})
+          </span>
         </div>
 
-        <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer pt-1">
-          <input
-            type="checkbox"
-            checked={coldChain}
-            onChange={(e) => setColdChain(e.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-700"
-          />
-          <span>Requires refrigerated cold-chain storage (2–8°C)</span>
-        </label>
-
-        <div className="flex items-center justify-end gap-3 pt-2">
+        <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
           <button
             type="button"
             onClick={onClose}
@@ -697,9 +1090,9 @@ export function MedicationFormModal({
           <button
             type="submit"
             disabled={busy}
-            className="px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-60"
+            className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60"
           >
-            {busy ? 'Saving...' : initial ? 'Save changes' : 'Add medication'}
+            {busy ? 'Saving...' : initial ? 'Save Changes' : 'Add Medication Batch'}
           </button>
         </div>
       </form>

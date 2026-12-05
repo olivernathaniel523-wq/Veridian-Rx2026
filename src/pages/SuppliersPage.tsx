@@ -67,21 +67,28 @@ export function SuppliersPage() {
 
   return (
     <AppShell
-      title="Authorized Suppliers"
-      breadcrumb="Veridian Rx / Suppliers"
+      breadcrumb="Admin Panel / Suppliers"
       primaryAction={
         isAdminView ? (
           <button
             type="button"
             onClick={() => setShowAdd(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4 shrink-0" />
+            <Plus className="w-3.5 h-3.5 shrink-0" />
             <span>Add supplier</span>
           </button>
         ) : undefined
       }
     >
+      <div className="mb-5">
+        <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 tracking-tight">
+          Authorized Suppliers
+        </h1>
+        <p className="text-sm text-slate-500 mt-0.5">
+          Pharmaceutical distributors, cold-chain certification, and order lead times.
+        </p>
+      </div>
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {loading ? (
           <div className="p-6 space-y-3">
