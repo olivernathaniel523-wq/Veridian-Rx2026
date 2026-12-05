@@ -1,0 +1,338 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Auth, Validation & RBAC Primitives
+    // -------------------------------------------------------------------------
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email == 'olivernathaniel523@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveUser() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isActiveMember() {
+      return isAdmin() || isActiveUser();
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+
+    function isValidAdminGrant(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'department', 'licenseNumber',
+          'role', 'requestedRole', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'department', 'licenseNumber',
+          'role', 'requestedRole', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        data.department is string && data.department.size() >= 2 && data.department.size() <= 80 &&
+        data.licenseNumber is string && data.licenseNumber.size() >= 2 && data.licenseNumber.size() <= 40 &&
+        data.role in ['staff', 'admin'] &&
+        data.requestedRole in ['staff', 'admin'] &&
+        data.status in ['active', 'suspended'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMedication(data, medId) {
+      return data.keys().hasAll([
+          'id', 'name', 'genericName', 'ndcCode', 'category', 'dosageForm',
+          'batchNumber', 'expiryDate', 'quantity', 'reorderThreshold',
+          'unit', 'unitCost', 'storageLocation', 'coldChain', 'supplierName',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'genericName', 'ndcCode', 'category', 'dosageForm',
+          'batchNumber', 'expiryDate', 'quantity', 'reorderThreshold',
+          'unit', 'unitCost', 'storageLocation', 'coldChain', 'supplierName',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == medId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.genericName is string && data.genericName.size() >= 2 && data.genericName.size() <= 120 &&
+        data.ndcCode is string && data.ndcCode.size() >= 4 && data.ndcCode.size() <= 32 && data.ndcCode.matches('^[0-9\\-]+$') &&
+        data.category in [
+          'Antibiotics', 'Cardiovascular', 'Endocrine', 'Analgesics',
+          'Vaccines & Cold Chain', 'Respiratory', 'Gastrointestinal', 'Dermatology', 'Other'
+        ] &&
+        data.dosageForm in [
+          'Tablet', 'Capsule', 'Injectable Vial', 'Oral Solution',
+          'Inhaler', 'Topical', 'Prefilled Syringe'
+        ] &&
+        data.batchNumber is string && data.batchNumber.size() >= 2 && data.batchNumber.size() <= 40 &&
+        data.expiryDate is string && data.expiryDate.size() == 10 && data.expiryDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000 &&
+        data.reorderThreshold is number && data.reorderThreshold >= 0 && data.reorderThreshold <= 100000 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+        data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 100000 &&
+        data.storageLocation is string && data.storageLocation.size() >= 2 && data.storageLocation.size() <= 60 &&
+        data.coldChain is bool &&
+        data.supplierName is string && data.supplierName.size() >= 2 && data.supplierName.size() <= 80 &&
+        isValidId(data.updatedBy) &&
+        data.updatedBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStockMovement(data, movementId) {
+      return data.keys().hasAll([
+          'id', 'medicationId', 'medicationName', 'ndcCode', 'type',
+          'quantityDelta', 'previousQuantity', 'newQuantity', 'referenceNote',
+          'performedByUid', 'performedByName', 'performedByRole', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'medicationId', 'medicationName', 'ndcCode', 'type',
+          'quantityDelta', 'previousQuantity', 'newQuantity', 'referenceNote',
+          'performedByUid', 'performedByName', 'performedByRole', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == movementId &&
+        isValidId(data.medicationId) &&
+        data.medicationName is string && data.medicationName.size() >= 2 && data.medicationName.size() <= 120 &&
+        data.ndcCode is string && data.ndcCode.size() >= 4 && data.ndcCode.size() <= 32 &&
+        data.type in ['dispense', 'restock', 'write_off', 'adjustment'] &&
+        data.quantityDelta is number && data.quantityDelta != 0 && data.quantityDelta >= -100000 && data.quantityDelta <= 100000 &&
+        data.previousQuantity is number && data.previousQuantity >= 0 && data.previousQuantity <= 1000000 &&
+        data.newQuantity is number && data.newQuantity >= 0 && data.newQuantity <= 1000000 &&
+        data.referenceNote is string && data.referenceNote.size() <= 200 &&
+        isValidId(data.performedByUid) &&
+        data.performedByUid == request.auth.uid &&
+        data.performedByName is string && data.performedByName.size() >= 2 && data.performedByName.size() <= 80 &&
+        data.performedByRole in ['staff', 'admin'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRestockRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'medicationId', 'medicationName', 'ndcCode', 'requestedQuantity',
+          'urgency', 'notes', 'status', 'requestedByUid', 'requestedByName',
+          'reviewedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'medicationId', 'medicationName', 'ndcCode', 'requestedQuantity',
+          'urgency', 'notes', 'status', 'requestedByUid', 'requestedByName',
+          'reviewedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == requestId &&
+        isValidId(data.medicationId) &&
+        data.medicationName is string && data.medicationName.size() >= 2 && data.medicationName.size() <= 120 &&
+        data.ndcCode is string && data.ndcCode.size() >= 4 && data.ndcCode.size() <= 32 &&
+        data.requestedQuantity is number && data.requestedQuantity >= 1 && data.requestedQuantity <= 100000 &&
+        data.urgency in ['routine', 'urgent', 'critical'] &&
+        data.notes is string && data.notes.size() <= 240 &&
+        data.status in ['pending', 'approved', 'fulfilled', 'declined'] &&
+        isValidId(data.requestedByUid) &&
+        data.requestedByName is string && data.requestedByName.size() >= 2 && data.requestedByName.size() <= 80 &&
+        data.reviewedByUid is string && data.reviewedByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupplier(data, supplierId) {
+      return data.keys().hasAll([
+          'id', 'name', 'licenseId', 'contactEmail', 'leadTimeDays',
+          'coldChainCertified', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'licenseId', 'contactEmail', 'leadTimeDays',
+          'coldChainCertified', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == supplierId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.licenseId is string && data.licenseId.size() >= 2 && data.licenseId.size() <= 40 &&
+        data.contactEmail is string && data.contactEmail.size() >= 3 && data.contactEmail.size() <= 160 &&
+        data.leadTimeDays is number && data.leadTimeDays >= 0 && data.leadTimeDays <= 90 &&
+        data.coldChainCertified is bool &&
+        data.status in ['active', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) &&
+        isValidAdminGrant(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().grantedBy == request.auth.uid;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(uid) && isOwner(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().status == 'active' &&
+        (isBootstrappedAdmin() ? incoming().role in ['staff', 'admin'] : incoming().role == 'staff');
+      allow update: if isSignedIn() && isValidId(uid) &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'department', 'licenseNumber', 'role', 'requestedRole', 'status', 'updatedAt'
+          ])) ||
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'department', 'licenseNumber', 'requestedRole', 'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /medications/{medId} {
+      allow get: if isValidId(medId) && isActiveMember();
+      allow list: if isActiveMember();
+      allow create: if isAdmin() && isValidId(medId) &&
+        isValidMedication(incoming(), medId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(medId) &&
+        isValidMedication(incoming(), medId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isActiveUser() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedBy', 'updatedAt']) &&
+            incoming().quantity < existing().quantity &&
+            incoming().quantity >= 0
+          )
+        );
+      allow delete: if isAdmin() && isValidId(medId);
+    }
+
+    match /stockMovements/{movementId} {
+      allow get: if isValidId(movementId) && (
+        isAdmin() ||
+        (isActiveUser() && existing().performedByUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveUser() && resource.data.performedByUid == request.auth.uid
+      );
+      allow create: if isValidId(movementId) &&
+        isValidStockMovement(incoming(), movementId) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/medications/$(incoming().medicationId)) && (
+          isAdmin() ||
+          (
+            isActiveUser() &&
+            incoming().type == 'dispense' &&
+            incoming().quantityDelta < 0 &&
+            incoming().performedByRole == 'staff'
+          )
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /restockRequests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin() ||
+        (isActiveUser() && existing().requestedByUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isActiveUser() && resource.data.requestedByUid == request.auth.uid
+      );
+      allow create: if isActiveMember() && isValidId(requestId) &&
+        isValidRestockRequest(incoming(), requestId) &&
+        incoming().requestedByUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().reviewedByUid == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/medications/$(incoming().medicationId));
+      allow update: if isAdmin() && isValidId(requestId) &&
+        isValidRestockRequest(incoming(), requestId) &&
+        incoming().id == existing().id &&
+        incoming().medicationId == existing().medicationId &&
+        incoming().requestedByUid == existing().requestedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid', 'notes', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && isActiveMember();
+      allow list: if isActiveMember();
+      allow create: if isAdmin() && isValidId(supplierId) &&
+        isValidSupplier(incoming(), supplierId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(supplierId) &&
+        isValidSupplier(incoming(), supplierId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(supplierId);
+    }
+  }
+}

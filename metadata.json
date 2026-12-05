@@ -1,0 +1,6 @@
+{
+  "name": "Veridian Rx",
+  "description": "Role-based pharmacy inventory management system with real-time batch tracking, dispensing ledger, and staff/administrator access control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
