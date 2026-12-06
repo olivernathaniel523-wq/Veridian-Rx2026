@@ -615,7 +615,7 @@ export function PosCheckoutPage() {
               : wideCatalog
                 ? 'lg:col-span-8'
                 : 'lg:col-span-7'
-          } bg-white border border-slate-200 rounded-xl overflow-hidden transition-all`}
+          } bg-white border border-slate-200 rounded-xl overflow-hidden`}
         >
           <div className="p-4 border-b border-slate-200 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -1130,7 +1130,7 @@ export function PosCheckoutPage() {
         <section
           className={`${
             wideCatalog ? 'lg:col-span-4' : 'lg:col-span-5'
-          } bg-white border border-slate-200 rounded-xl p-5 space-y-5 transition-all`}
+          } bg-white border border-slate-200 rounded-xl p-5 space-y-5`}
         >
           <div className="flex items-center justify-between pb-3 border-b border-slate-200">
             <div className="flex items-center gap-2">
