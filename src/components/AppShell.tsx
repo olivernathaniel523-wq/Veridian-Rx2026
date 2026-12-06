@@ -358,27 +358,33 @@ export function AppShell({
             {adminMode ? (
               <Link
                 to="/expiry"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                title={`Expiry & Stock Alerts (${alertMeds.length})`}
+                aria-label={`Expiry & Stock Alerts (${alertMeds.length})`}
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   alertMeds.length > 0
                     ? 'border-red-200 bg-red-50/80 text-red-700 hover:bg-red-100'
                     : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
               >
                 <Bell className="w-3.5 h-3.5 shrink-0" />
-                <span>Expiry & Stock Alerts ({alertMeds.length})</span>
+                <span className="hidden sm:inline">Expiry & Stock Alerts </span>
+                <span>({alertMeds.length})</span>
               </Link>
             ) : (
               <button
                 type="button"
                 onClick={() => setShowAlertsDrawer((p) => !p)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                title={`Expiry & Stock Alerts (${alertMeds.length})`}
+                aria-label={`Expiry & Stock Alerts (${alertMeds.length})`}
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   alertMeds.length > 0
                     ? 'border-red-200 bg-red-50/80 text-red-700 hover:bg-red-100'
                     : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
               >
                 <Bell className="w-3.5 h-3.5 shrink-0" />
-                <span>Expiry & Stock Alerts ({alertMeds.length})</span>
+                <span className="hidden sm:inline">Expiry & Stock Alerts </span>
+                <span>({alertMeds.length})</span>
               </button>
             )}
             {primaryAction}

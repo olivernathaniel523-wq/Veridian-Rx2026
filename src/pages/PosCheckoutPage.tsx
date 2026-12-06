@@ -982,9 +982,9 @@ export function PosCheckoutPage() {
                 return (
                   <div
                     key={med.id}
-                    className="px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70"
+                    className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-slate-50/70"
                   >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="flex items-center gap-3 min-w-0 sm:flex-1">
                       <DrugThumbnail imageUrl={med.imageUrl} alt={med.name} size="md" />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -1030,7 +1030,7 @@ export function PosCheckoutPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2.5 sm:shrink-0 pl-[52px] sm:pl-0">
                       <div className="text-right font-mono tabular-nums mr-1">
                         <div className="text-sm font-semibold text-slate-900">
                           {formatCurrency(retail)}
