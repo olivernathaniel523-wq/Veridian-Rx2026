@@ -125,6 +125,9 @@ export function PosCheckoutPage() {
   }
   const [customerRef, setCustomerRef] = useState('Walk-in Customer');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
+  const [amountReceived, setAmountReceived] = useState('');
+  const receivedNum = Number(amountReceived);
+  const hasReceived = amountReceived.trim() !== '' && Number.isFinite(receivedNum);
   const [mySalesCount, setMySalesCount] = useState(0);
   const [loyaltyCards, setLoyaltyCards] = useState<LoyaltyCard[]>([]);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
@@ -433,8 +436,15 @@ export function PosCheckoutPage() {
     });
   }
 
+  const cashShort =
+    paymentMethod === 'Cash' && hasReceived && receivedNum < netPayable;
+  const changeDue =
+    paymentMethod === 'Cash' && hasReceived && receivedNum >= netPayable
+      ? Number((receivedNum - netPayable).toFixed(2))
+      : 0;
+
   async function handleCheckout() {
-    if (!uid || cartItems.length === 0) return;
+    if (!uid || cartItems.length === 0 || cashShort) return;
     setErrorMsg(null);
     setSubmitting(true);
     try {
@@ -450,6 +460,7 @@ export function PosCheckoutPage() {
         prescription: selectedRx,
       });
       setCart({});
+      setAmountReceived('');
       setCustomerRef('Walk-in Customer');
       setSelectedCardId(null);
       setMemberSearch('');
@@ -1546,9 +1557,42 @@ export function PosCheckoutPage() {
               </span>
             </div>
 
+            {paymentMethod === 'Cash' && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <label htmlFor="pos-amount-received" className="text-slate-600">
+                    Amount Received
+                  </label>
+                  <input
+                    id="pos-amount-received"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="0.01"
+                    value={amountReceived}
+                    onChange={(e) => setAmountReceived(e.target.value)}
+                    placeholder="0.00"
+                    className="w-36 rounded-lg border border-slate-300 px-3 py-1.5 text-right text-sm font-mono tabular-nums focus:border-emerald-700 focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-slate-600">Change</span>
+                  <span
+                    className={`text-lg font-semibold font-mono tabular-nums ${
+                      cashShort ? 'text-red-600' : 'text-emerald-700'
+                    }`}
+                  >
+                    {cashShort
+                      ? `Short ${formatCurrency(Number((netPayable - receivedNum).toFixed(2)))}`
+                      : formatCurrency(changeDue)}
+                  </span>
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
-              disabled={cartItems.length === 0 || submitting}
+              disabled={cartItems.length === 0 || submitting || cashShort}
               onClick={() => void handleCheckout()}
               className="w-full py-2.5 px-4 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 transition-colors"
             >
