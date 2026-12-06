@@ -1,3 +1,4 @@
+import { compressImageElementToDataUrl } from './imageUtils';
 import {
   DOSAGE_FORMS,
   DRUG_CLASSIFICATIONS,
@@ -34,7 +35,8 @@ export interface ScannedProductResult {
 }
 
 /**
- * Resizes and compresses an image in browser canvas to max 1280px and JPEG format.
+ * Resizes and compresses an image in browser canvas to max 1280px for AI scanning
+ * and generates a Firestore-safe 800px preview image.
  */
 export async function fileToOptimizedBase64(file: File): Promise<{
   base64: string;
@@ -71,12 +73,18 @@ export async function fileToOptimizedBase64(file: File): Promise<{
         }
 
         ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-        const base64 = dataUrl.split(',')[1];
+        const aiDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        const base64 = aiDataUrl.split(',')[1];
+        let previewDataUrl = '';
+        try {
+          previewDataUrl = compressImageElementToDataUrl(img);
+        } catch {
+          previewDataUrl = '';
+        }
         resolve({
           base64,
           mimeType: 'image/jpeg',
-          dataUrl,
+          dataUrl: previewDataUrl,
         });
       };
       img.src = reader.result as string;

@@ -1,10 +1,12 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BookOpen,
   Camera,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Loader2,
   PackagePlus,
   Pencil,
@@ -53,7 +55,8 @@ import type {
   MedicationCategory,
 } from '../types/pharmacy';
 
-type FilterTab = 'all' | 'custom' | 'vitamins' | 'otc' | 'rx';
+type FilterTab = 'all' | 'custom' | 'vitamins' | 'no_photo' | 'otc' | 'rx';
+const PAGE_SIZE = 50;
 
 function ReferenceFormModal({
   initial,
@@ -925,6 +928,7 @@ export function DrugReferencePage() {
   );
   const [stockingAll, setStockingAll] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
 
   const adminAuthorized = isAdmin && effectiveRole === 'admin';
 
@@ -943,12 +947,22 @@ export function DrugReferencePage() {
     [references]
   );
 
+  const missingPhotoCount = useMemo(
+    () => references.filter((r) => !r.imageUrl?.trim()).length,
+    [references]
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [queryText, categoryFilter, filterTab]);
+
   const filteredReferences = useMemo(() => {
     const q = queryText.trim().toLowerCase();
     return references.filter((item) => {
       if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
       if (filterTab === 'custom' && !item.isCustom) return false;
       if (filterTab === 'vitamins' && !item.isVitamin) return false;
+      if (filterTab === 'no_photo' && item.imageUrl?.trim()) return false;
       if (filterTab === 'otc' && item.classification !== 'Over-the-Counter (OTC)') {
         return false;
       }
@@ -967,6 +981,13 @@ export function DrugReferencePage() {
       );
     });
   }, [references, queryText, categoryFilter, filterTab]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredReferences.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedReferences = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredReferences.slice(start, start + PAGE_SIZE);
+  }, [filteredReferences, safePage]);
 
   async function handleAddToInventory(data: MedicationInput) {
     if (!firebaseUser) return;
@@ -1135,8 +1156,9 @@ export function DrugReferencePage() {
             {(
               [
                 ['all', `All (${references.length})`],
+                ['vitamins', `Vitamins & Supp (${vitaminCount})`],
+                ['no_photo', `Needs Photo (${missingPhotoCount})`],
                 ['custom', `Custom (${customReferences.length})`],
-                ['vitamins', `Vitamins (${vitaminCount})`],
                 ['otc', 'OTC'],
                 ['rx', 'Branded (Rx)'],
               ] as const
@@ -1192,7 +1214,7 @@ export function DrugReferencePage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
-                {filteredReferences.map((item) => {
+                {paginatedReferences.map((item) => {
                   const totalUnits =
                     item.boxes * item.banigPerBox * item.pcsPerBanig;
                   const margin = calculateMarginPct(item.unitCost, item.retailPrice);
@@ -1348,12 +1370,16 @@ export function DrugReferencePage() {
                             onClick={() =>
                               setEditRefTarget({ item, overrideBuiltIn: !item.isCustom })
                             }
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-md whitespace-nowrap"
-                            title="Edit drug details & add photo"
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap border ${
+                              item.imageUrl?.trim()
+                                ? 'text-slate-700 bg-white hover:bg-slate-100 border-slate-200'
+                                : 'text-amber-800 bg-amber-50 hover:bg-amber-100 border-amber-200'
+                            }`}
+                            title="Edit drug details & add 800px photo manually"
                             aria-label={`Edit ${item.brandName}`}
                           >
                             <Pencil className="w-3.5 h-3.5 shrink-0" />
-                            <span>Edit / Pic</span>
+                            <span>{item.imageUrl?.trim() ? 'Edit / Pic' : 'Add Pic'}</span>
                           </button>
 
                           {item.isCustom && (
@@ -1378,6 +1404,39 @@ export function DrugReferencePage() {
                 })}
               </tbody>
             </table>
+
+            {filteredReferences.length > PAGE_SIZE && (
+              <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+                <span className="font-mono tabular-nums">
+                  Showing {(safePage - 1) * PAGE_SIZE + 1}–
+                  {Math.min(safePage * PAGE_SIZE, filteredReferences.length)} of{' '}
+                  {filteredReferences.length} items
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-medium disabled:opacity-40"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Prev</span>
+                  </button>
+                  <span className="px-2.5 font-mono tabular-nums text-slate-800 font-medium">
+                    Page {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-medium disabled:opacity-40"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

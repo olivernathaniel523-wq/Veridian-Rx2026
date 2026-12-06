@@ -5,7 +5,6 @@ import {
   Check,
   ExternalLink,
   Loader2,
-  Lock,
   Search,
   Sparkles,
   Upload,
@@ -27,7 +26,7 @@ import {
 } from '../lib/drugReference';
 import { compareOwnerVsMemoSrp, getPhMemoSrp } from '../lib/phMemoSrp';
 import { useDrugReferences } from '../context/DrugReferenceContext';
-import { DrugThumbnail } from './DrugThumbnail';
+import { DrugImagePicker, DrugThumbnail } from './DrugThumbnail';
 import { AiPhotoScannerModal } from './AiPhotoScannerModal';
 import {
   scanProductImageWithAi,
@@ -450,6 +449,7 @@ export function MedicationFormModal({
   const [imageUrl, setImageUrl] = useState(
     initial?.imageUrl ?? prefillReference?.imageUrl ?? ''
   );
+  const [imageManuallyTouched, setImageManuallyTouched] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -467,11 +467,9 @@ export function MedicationFormModal({
     );
   }, [references, ndcCode, name, prefillReference]);
 
-  const resolvedImageUrl = matchedReference
-    ? matchedReference.isCustom
-      ? matchedReference.imageUrl || ''
-      : matchedReference.imageUrl || imageUrl || ''
-    : imageUrl || '';
+  const resolvedImageUrl = imageManuallyTouched
+    ? imageUrl
+    : imageUrl || matchedReference?.imageUrl || '';
 
   const referenceMatches = useMemo(() => {
     const q = refQuery.trim().toLowerCase();
@@ -519,6 +517,7 @@ export function MedicationFormModal({
     setReorderThreshold(item.reorderThreshold);
     setColdChain(item.coldChain);
     setImageUrl(item.imageUrl ?? '');
+    setImageManuallyTouched(false);
     setAutoFilledLabel(`${item.brandName} (${item.strength})`);
     setShowRefResults(false);
     setVitaminsOnly(false);
@@ -554,6 +553,7 @@ export function MedicationFormModal({
     setColdChain(scanned.coldChain);
     if (scanned.imagePreviewUrl) {
       setImageUrl(scanned.imagePreviewUrl);
+      setImageManuallyTouched(true);
     }
     setAiScanFeedback(
       `AI successfully scanned "${scanned.brandName}" (${scanned.genericName || 'Formula'} ${scanned.strength})! Form details auto-filled.`
@@ -944,34 +944,15 @@ export function MedicationFormModal({
           )}
         </div>
 
-        {/* Read-Only Drug Image Preview (Editable Only in Drug Reference) */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <DrugThumbnail
-              imageUrl={resolvedImageUrl}
-              alt={name || 'Drug reference image'}
-              size="lg"
-            />
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                <span>Drug Product Image (Synced from Drug Reference)</span>
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                {resolvedImageUrl
-                  ? 'Photo auto-linked from Drug Reference. Updating it there updates all inventory & POS selling screens.'
-                  : 'No photo set in Drug Reference yet. Images can only be added or edited in the Drug Reference page.'}
-              </p>
-            </div>
-          </div>
-          <Link
-            to="/drug-reference"
-            onClick={onClose}
-            className="px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0 self-start sm:self-center"
-          >
-            Edit in Drug Reference
-          </Link>
-        </div>
+        {/* Manual 800px Drug Product Photo */}
+        <DrugImagePicker
+          imageUrl={resolvedImageUrl}
+          onChange={(nextUrl) => {
+            setImageManuallyTouched(true);
+            setImageUrl(nextUrl);
+          }}
+          label="Drug Product Image (Manual upload up to 800px or paste URL)"
+        />
 
         {/* Brand / Generic */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

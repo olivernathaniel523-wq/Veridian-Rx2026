@@ -122,7 +122,7 @@ export function DrugImagePicker({
               <span>{processing ? 'Processing...' : imageUrl ? 'Change Photo' : 'Upload Photo'}</span>
             </button>
             <span className="text-[11px] text-slate-500">
-              Auto-compressed &amp; saved with drug record
+              Up to 800px · Manual upload or paste URL
             </span>
           </div>
 
@@ -135,7 +135,7 @@ export function DrugImagePicker({
             }}
             placeholder={
               imageUrl.startsWith('data:image/')
-                ? 'Uploaded image saved (or paste an https:// image URL to replace)'
+                ? 'Manual 800px photo saved (or paste an https:// image URL to replace)'
                 : 'Or paste image URL (https://...)'
             }
             className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none"

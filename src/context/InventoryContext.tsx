@@ -43,7 +43,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     const medsQuery = query(
       collection(db, 'medications'),
       orderBy('name', 'asc'),
-      limit(500)
+      limit(1500)
     );
     const unsub = onSnapshot(
       medsQuery,
@@ -72,9 +72,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         bySku.get(med.ndcCode.trim().toLowerCase()) ||
         byName.get(med.name.trim().toLowerCase());
       if (!refMatch) return med;
-      const resolvedImage = refMatch.isCustom
-        ? refMatch.imageUrl || ''
-        : refMatch.imageUrl || med.imageUrl || '';
+      const resolvedImage = med.imageUrl || refMatch.imageUrl || '';
       if (resolvedImage === (med.imageUrl || '')) return med;
       return {
         ...med,
