@@ -114,6 +114,14 @@ export function PosCheckoutPage() {
       }
       return next;
     });
+    // On phones/tablets the basket stacks below the catalog; bring it into view.
+    if (!basketOpen) {
+      setTimeout(() => {
+        if (window.innerWidth < 1024) {
+          document.getElementById('pos-basket')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 50);
+    }
   }
   const [customerRef, setCustomerRef] = useState('Walk-in Customer');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
@@ -1128,7 +1136,8 @@ export function PosCheckoutPage() {
         {/* POS Checkout Basket */}
         {basketOpen && (
         <section
-          className={`${
+          id="pos-basket"
+          className={`scroll-mt-20 ${
             wideCatalog ? 'lg:col-span-4' : 'lg:col-span-5'
           } bg-white border border-slate-200 rounded-xl p-5 space-y-5`}
         >
