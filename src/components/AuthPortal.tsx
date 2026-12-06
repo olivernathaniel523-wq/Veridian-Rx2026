@@ -288,6 +288,12 @@ export function AuthPortal({ initialMode }: AuthPortalProps) {
             >
               Sign up
             </Link>
+            <Link
+              to="/seller-login"
+              className="whitespace-nowrap shrink-0 text-slate-500 hover:text-slate-900 transition-colors"
+            >
+              Seller login
+            </Link>
           </nav>
         </header>
 
