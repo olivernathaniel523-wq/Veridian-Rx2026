@@ -20,6 +20,7 @@ import { ProfitTrendsPage } from './pages/ProfitTrendsPage';
 import { RetailPricePage } from './pages/RetailPricePage';
 import { ShelfReplenishmentPage } from './pages/ShelfReplenishmentPage';
 import { ShiftSalesPage } from './pages/ShiftSalesPage';
+import { SellerLoginPage } from './pages/SellerLoginPage';
 import { SignUpPage } from './pages/SignUpPage';
 import { StaffAccessPage } from './pages/StaffAccessPage';
 
@@ -103,6 +104,7 @@ export default function App() {
           <BrowserRouter>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/seller-login" element={<SellerLoginPage />} />
               <Route path="/signup" element={<SignUpPage />} />
               <Route
                 path="/"
