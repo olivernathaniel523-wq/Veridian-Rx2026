@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   collection,
@@ -319,8 +319,9 @@ export function PosCheckoutPage() {
     }
   }
 
+  const deferredSearch = useDeferredValue(search);
   const filteredCatalog = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return medications.filter((m) => {
       const cls = m.classification || 'Branded (Rx)';
       if (categoryFilter !== 'All' && m.category !== categoryFilter) return false;
@@ -334,7 +335,27 @@ export function PosCheckoutPage() {
         m.category.toLowerCase().includes(q)
       );
     });
-  }, [medications, search, categoryFilter, clsFilter]);
+  }, [medications, deferredSearch, categoryFilter, clsFilter]);
+
+  // Only draw a window of the catalog; more rows are added as the list is scrolled.
+  const PAGE_SIZE = 40;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [deferredSearch, categoryFilter, clsFilter, medications]);
+  const renderedCatalog = useMemo(
+    () => filteredCatalog.slice(0, visibleCount),
+    [filteredCatalog, visibleCount]
+  );
+  function handleCatalogScroll(e: React.UIEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    if (
+      visibleCount < filteredCatalog.length &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 600
+    ) {
+      setVisibleCount((n) => n + PAGE_SIZE);
+    }
+  }
 
   const cartItems = useMemo(() => {
     const medMap = new Map(medications.map((m) => [m.id, m]));
@@ -797,13 +818,14 @@ export function PosCheckoutPage() {
             </div>
           ) : catalogLayout === 'grid' ? (
             <div
+              onScroll={handleCatalogScroll}
               className={`p-4 grid gap-3.5 max-h-[680px] overflow-y-auto bg-slate-50/40 ${
                 !basketOpen
                   ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4'
                   : 'grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3'
               }`}
             >
-              {filteredCatalog.map((med) => {
+              {renderedCatalog.map((med) => {
                 const expired = isExpired(med.expiryDate);
                 const days = getDaysUntilExpiry(med.expiryDate);
                 const retail = med.retailPrice ?? med.unitCost * 1.5;
@@ -984,8 +1006,11 @@ export function PosCheckoutPage() {
               })}
             </div>
           ) : (
-            <div className="divide-y divide-slate-200 max-h-[680px] overflow-y-auto">
-              {filteredCatalog.map((med) => {
+            <div
+              onScroll={handleCatalogScroll}
+              className="divide-y divide-slate-200 max-h-[680px] overflow-y-auto"
+            >
+              {renderedCatalog.map((med) => {
                 const expired = isExpired(med.expiryDate);
                 const days = getDaysUntilExpiry(med.expiryDate);
                 const retail = med.retailPrice ?? med.unitCost * 1.5;
