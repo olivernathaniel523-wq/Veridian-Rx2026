@@ -85,6 +85,7 @@ interface AuthContextValue {
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   linkPasswordCredential: (newPassword: string) => Promise<void>;
   sendPasswordReset: () => Promise<void>;
+  sendPasswordResetToEmail: (email: string) => Promise<void>;
   requestEmailUpdate: (newEmail: string, currentPassword?: string) => Promise<void>;
   sendTwoFactorCode: (
     purpose: 'enable' | 'login',
@@ -414,6 +415,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await sendPasswordResetEmail(auth, email);
   }
 
+  async function sendPasswordResetToEmail(email: string): Promise<void> {
+    await sendPasswordResetEmail(auth, email.trim());
+  }
+
   async function requestEmailUpdate(
     newEmail: string,
     currentPassword?: string
@@ -569,6 +574,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         changePassword,
         linkPasswordCredential,
         sendPasswordReset,
+        sendPasswordResetToEmail,
         requestEmailUpdate,
         sendTwoFactorCode,
         verifyTwoFactorCode,

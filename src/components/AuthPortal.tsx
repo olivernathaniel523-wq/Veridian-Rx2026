@@ -64,6 +64,7 @@ export function AuthPortal({ initialMode }: AuthPortalProps) {
     signInWithEmail,
     signUpWithEmail,
     resendVerificationEmail,
+    sendPasswordResetToEmail,
     refreshVerificationStatus,
     completeRegistration,
     signOut,
@@ -87,6 +88,40 @@ export function AuthPortal({ initialMode }: AuthPortalProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [recovery, setRecovery] = useState<null | 'password' | 'email'>(null);
+  const [resetBusy, setResetBusy] = useState(false);
+
+  async function handlePasswordReset(e: React.FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (!email.trim()) {
+      setErrorMsg('Enter the work email for your account.');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      await sendPasswordResetToEmail(email);
+      setInfoMsg('If an account exists for that email, a password reset link is on its way. Check your inbox and spam folder.');
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (raw.includes('auth/user-not-found')) {
+        setInfoMsg('If an account exists for that email, a password reset link is on its way. Check your inbox and spam folder.');
+      } else if (raw.includes('auth/invalid-email')) {
+        setErrorMsg('That email address looks invalid.');
+      } else {
+        setErrorMsg(mapFirebaseAuthError(err).message);
+      }
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  function openRecovery(next: null | 'password' | 'email') {
+    setRecovery(next);
+    setErrorMsg(null);
+    setInfoMsg(null);
+  }
 
   useEffect(() => {
     setMode(initialMode);
@@ -354,6 +389,89 @@ export function AuthPortal({ initialMode }: AuthPortalProps) {
                   </button>
                 </div>
               </div>
+            ) : recovery && !finishingProfile ? (
+              <div className="space-y-5">
+                <div>
+                  <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+                    {recovery === 'password' ? 'Reset your password' : 'Find your email'}
+                  </h1>
+                  <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
+                    {recovery === 'password'
+                      ? 'Enter your work email and we will send a link to choose a new password.'
+                      : 'Try these options to work out which email your account uses.'}
+                  </p>
+                </div>
+
+                {errorMsg && (
+                  <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+                    {errorMsg}
+                  </div>
+                )}
+                {infoMsg && (
+                  <div className="rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-900">
+                    {infoMsg}
+                  </div>
+                )}
+
+                {recovery === 'password' ? (
+                  <form onSubmit={handlePasswordReset} className="space-y-4">
+                    <div>
+                      <label htmlFor="recover-email" className="block text-xs font-medium text-slate-700 mb-1.5">
+                        Work email
+                      </label>
+                      <input
+                        id="recover-email"
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="pharmacist@hospital.org"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={resetBusy}
+                      className="w-full py-2.5 px-4 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg disabled:opacity-60"
+                    >
+                      {resetBusy ? 'Sending...' : 'Send reset link'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openRecovery('email')}
+                      className="w-full text-center text-xs font-medium text-slate-500 hover:text-slate-900"
+                    >
+                      I don't remember my email
+                    </button>
+                  </form>
+                ) : (
+                  <ul className="space-y-3 text-sm text-slate-700 leading-relaxed list-disc pl-5">
+                    <li>Use Sign in with Google if you registered with a Google account.</li>
+                    <li>Search your inbox for the verification email sent when you signed up.</li>
+                    <li>Ask a pharmacy administrator to look up the email on your staff profile.</li>
+                    <li>
+                      Once you recall it,{' '}
+                      <button
+                        type="button"
+                        onClick={() => openRecovery('password')}
+                        className="font-medium text-teal-700 hover:underline"
+                      >
+                        reset your password
+                      </button>
+                      .
+                    </li>
+                  </ul>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => openRecovery(null)}
+                  className="w-full py-2 text-xs font-medium text-slate-500 hover:text-slate-900"
+                >
+                  Back to sign in
+                </button>
+              </div>
             ) : (
               <>
                 {!finishingProfile && (
@@ -571,6 +689,24 @@ export function AuthPortal({ initialMode }: AuthPortalProps) {
                             )}
                           </button>
                         </div>
+                        {mode === 'login' && (
+                          <div className="mt-2 flex items-center justify-between text-xs">
+                            <button
+                              type="button"
+                              onClick={() => openRecovery('email')}
+                              className="font-medium text-slate-500 hover:text-teal-700"
+                            >
+                              Forgot email?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openRecovery('password')}
+                              className="font-medium text-teal-700 hover:underline"
+                            >
+                              Forgot password?
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </>
                   )}
